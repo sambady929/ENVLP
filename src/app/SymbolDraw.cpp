@@ -456,11 +456,11 @@ void draw_transformer(Ctx& t) {
     t.polyline({{-34, -20}, {-17, -20}});
     t.polyline({{-34, 20}, {-17, 20}});
     for (int i = 0; i < 4; ++i)
-        t.arc(-17, -15 + i * 10, 5, M_PI / 2, 3 * M_PI / 2);
+        t.arc(-17, -15 + i * 10, 5, -M_PI / 2, M_PI / 2);
     t.polyline({{34, -20}, {17, -20}});
     t.polyline({{34, 20}, {17, 20}});
     for (int i = 0; i < 4; ++i)
-        t.arc(17, -15 + i * 10, 5, -M_PI / 2, M_PI / 2);
+        t.arc(17, -15 + i * 10, 5, M_PI / 2, 3 * M_PI / 2);
     // core, close to the windings
     t.w(kBody);
     t.line(-3, -19, -3, 19);
