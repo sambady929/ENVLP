@@ -6,7 +6,14 @@ namespace envlp {
 
 // Pin geometry (relative to component origin, rotation 0), in canvas px.
 // Order matches pin_count()/pin_names() conventions in core/Netlist.h.
+// Wireable/visual pins. For electrical parts these are the electrical pins;
+// for the component-like notation they are connection points that can carry a
+// wire but never enter the netlist.
 std::vector<Pt> pin_offsets(syms::Kind k);
+
+// Electrical pins only (empty for cosmetic notation), used by net_map/resolved
+// and the analysis path.
+std::vector<Pt> electrical_pin_offsets(syms::Kind k);
 
 // Rotate a point by rot degrees (0/90/180/270, clockwise on screen).
 Pt rotate_pt(Pt p, int rot);

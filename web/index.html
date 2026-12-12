@@ -4,11 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ENVLP — symbolic circuit analyser</title>
-<link rel="stylesheet" href="style.css?v=85">
+<link rel="stylesheet" href="style.css?v=86">
 <script>
   // Must be set *before* the MathJax bundle loads: the bundle augments this
   // object at startup, and assigning it afterwards replaces MathJax's own.
-  window.MathJax = { svg: { fontCache: 'global' },
+  // Local font cache keeps each generated SVG self-contained, which is what
+  // lets the canvas Text notation draw a MathJax formula as an image.
+  window.MathJax = { svg: { fontCache: 'local' },
                      options: { enableMenu: false },
                      displayAlign: 'left' };
 </script>
@@ -448,9 +450,9 @@
   </div>
 </dialog>
 
-<script src="envlp.js?v=85"></script>
-<script src="editor.js?v=85"></script>
-<script src="app.js?v=85"></script>
+<script src="envlp.js?v=86"></script>
+<script src="editor.js?v=86"></script>
+<script src="app.js?v=86"></script>
 </body>
 </html>
 

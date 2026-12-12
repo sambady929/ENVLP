@@ -272,12 +272,16 @@ std::string geometry() {
            << num(y1) << "]";
         js << ",\"note\":" << (syms::is_annotation(c.kind) ? "true" : "false");
         js << ",\"pins\":[";
-        for (int pi = 0; pi < syms::pin_count(c.kind); ++pi) {
+        const auto pin_names = syms::pin_names(c.kind);
+        const auto pin_offs = envlp::pin_offsets(c.kind);
+        for (int pi = 0; pi < int(pin_offs.size()); ++pi) {
             envlp::Pt w = envlp::pin_world(c, pl, pi);
             if (pi) js << ",";
             js << "{\"i\":" << pi << ",\"x\":" << num(w.first)
                << ",\"y\":" << num(w.second) << ",\"name\":"
-               << q(syms::pin_names(c.kind)[pi]) << ",\"net\":"
+               << q(pi < int(pin_names.size()) ? pin_names[pi]
+                                               : std::to_string(pi))
+               << ",\"net\":"
                << q(rcp && pi < int(rcp->nodes.size()) ? rcp->nodes[pi] : "")
                << "}";
         }

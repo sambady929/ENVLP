@@ -77,10 +77,28 @@ std::vector<Pt> pin_offsets(Kind k) {
         return {{-40, -10}, {-40, 10}, {34, 10}, {34, -10}};
     case Kind::K:
         return {};
+    // The component-like notation still has connection points: they can be
+    // wired for drawing, but electrical_pin_offsets() keeps them out of the
+    // netlist. The dot/arrow/text/plus/minus stay pin-free.
+    case Kind::ANNOT_AND:
+    case Kind::ANNOT_OR: return {{-30, -10}, {-30, 10}, {20, 0}};
+    case Kind::ANNOT_NAND:
+    case Kind::ANNOT_NOR:
+    case Kind::ANNOT_XOR: return {{-30, -10}, {-30, 10}, {30, 0}};
+    case Kind::ANNOT_NOT: return {{-30, 0}, {20, 0}};
+    case Kind::ANNOT_ADC: return {{-50, 0}, {40, 0}};
+    case Kind::ANNOT_DAC: return {{-40, 0}, {50, 0}};
+    case Kind::ANNOT_SWITCH: return {{-20, 0}, {20, 0}};
+    case Kind::ANNOT_PIN: return {{0, 16}};
     default:
-        return {}; // annotations have no pins
+        return {}; // arrow/text/plus/minus/dot have no connection points
     }
     return {};
+}
+
+std::vector<Pt> electrical_pin_offsets(Kind k) {
+    if (syms::is_annotation(k)) return {};
+    return pin_offsets(k);
 }
 
 Pt rotate_pt(Pt p, int rot) {
@@ -152,6 +170,22 @@ Pt pin_outward(const syms::Component& c, const Placement& pl, int pin_index) {
     case Kind::OTA:
         // in+ , in- , out
         local = (pin_index >= 2) ? Pt{1, 0} : Pt{-1, 0};
+        break;
+    case Kind::ANNOT_AND:
+    case Kind::ANNOT_NAND:
+    case Kind::ANNOT_OR:
+    case Kind::ANNOT_NOR:
+    case Kind::ANNOT_XOR:
+        local = (pin_index >= 2) ? Pt{1, 0} : Pt{-1, 0};
+        break;
+    case Kind::ANNOT_NOT:
+    case Kind::ANNOT_ADC:
+    case Kind::ANNOT_DAC:
+    case Kind::ANNOT_SWITCH:
+        local = (pin_index == 0) ? Pt{-1, 0} : Pt{1, 0};
+        break;
+    case Kind::ANNOT_PIN:
+        local = {0, 1};
         break;
     case Kind::FDOPAMP:
         local = (pin_index >= 2) ? Pt{1, 0} : Pt{-1, 0};

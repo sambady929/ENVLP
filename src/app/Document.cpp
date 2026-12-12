@@ -1106,16 +1106,17 @@ NetMap Document::net_map() const {
         int rot = pl == placements.end() ? 0 : pl->second.rot;
         bool fh = pl != placements.end() && pl->second.flip_h;
         bool fv = pl != placements.end() && pl->second.flip_v;
-        Pt p = pin_offsets(c.kind)[pi];
+        Pt p = electrical_pin_offsets(c.kind)[pi];
         if (fh) p.first = -p.first;
         if (fv) p.second = -p.second;
         Pt rp = rotate_pt(p, rot);
         return Pt{ox + rp.first, oy + rp.second};
     };
 
-    // Record every pin.
+    // Record every *electrical* pin. Cosmetic notation has visual/wireable
+    // connection points but is deliberately absent from the netlist.
     for (size_t ci = 0; ci < circuit.comps.size(); ++ci) {
-        int np = int(pin_offsets(circuit.comps[ci].kind).size());
+        int np = int(electrical_pin_offsets(circuit.comps[ci].kind).size());
         for (int pi = 0; pi < np; ++pi) {
             nm.pin_comp.push_back(int(ci));
             nm.pin_index.push_back(pi);
@@ -2588,6 +2589,15 @@ int pin_index_named(syms::Kind k, const std::string& name) {
     auto names = syms::pin_names(k);
     for (size_t i = 0; i < names.size(); ++i)
         if (names[i] == name) return int(i);
+    // Wire ends on notation connections are stored by numeric index, because
+    // those pins have no electrical names.
+    if (!name.empty()) {
+        char* end = nullptr;
+        long v = std::strtol(name.c_str(), &end, 10);
+        if (end && *end == '\0' && v >= 0 &&
+            v < long(pin_offsets(k).size()))
+            return int(v);
+    }
     return -1;
 }
 
@@ -2678,6 +2688,10 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
                     if (pi < 0)
                         return fail("component " + c.ref + " has unknown pin " +
                                     ch.attr("name"));
+                    // Cosmetic notation has no electrical node slots; a
+                    // stray <pin> line there is ignored rather than indexing
+                    // past the empty node list.
+                    if (pi >= int(c.nodes.size())) continue;
                     c.nodes[pi] = ch.attr("net");
                 } else if (ch.name == "source") {
                     c.dc_text = ch.attr("dc", "0");

@@ -234,7 +234,7 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // bbox already pads), and the resistor/inductor/op-amp bodies do not need
     // the full bounding box height, so pull them in a little more.
     double gap = three_pin ? 0.5 : 1.5;
-    double val_gap = amplifier ? 6.0 : 2.0;
+    double val_gap = amplifier ? 10.0 : 2.0;
     if (horizontal) {
         switch (c.kind) {
             case Kind::R:

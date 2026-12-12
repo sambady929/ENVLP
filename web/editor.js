@@ -410,6 +410,70 @@ function noteFontSize(c) {
   return Math.max(6, Math.min(72, Number(c.font_size) || 14));
 }
 
+// Text notes accept a whole-string math mode: $...$, $$...$$, \(...\) or
+// \[...\]. MathJax renders it to a self-contained SVG which is cached and
+// drawn onto the canvas as an image.
+const NOTE_MATH_CACHE = new Map();
+
+function noteMathSource(text) {
+  const s = String(text || '').trim();
+  if (s.length >= 4 && s.startsWith('$$') && s.endsWith('$$'))
+    return s.slice(2, -2);
+  if (s.length >= 2 && s.startsWith('$') && s.endsWith('$'))
+    return s.slice(1, -1);
+  if (s.length >= 4 && s.startsWith('\\(') && s.endsWith('\\)'))
+    return s.slice(2, -2);
+  if (s.length >= 4 && s.startsWith('\\[') && s.endsWith('\\]'))
+    return s.slice(2, -2);
+  return null;
+}
+
+function noteMathImage(tex, size, color) {
+  const key = tex + '|' + size + '|' + color;
+  const hit = NOTE_MATH_CACHE.get(key);
+  if (hit) return hit;
+  const entry = { ready: false, failed: false, img: null, w: 0, h: 0 };
+  NOTE_MATH_CACHE.set(key, entry);
+  if (!window.MathJax || !MathJax.tex2svg) {
+    entry.failed = true;
+    return entry;
+  }
+  try {
+    const node = MathJax.tex2svg(tex, { display: false });
+    const svg = node.querySelector ? node.querySelector('svg') : null;
+    if (!svg) throw new Error('no svg');
+    const wEx = parseFloat(svg.getAttribute('width'));
+    const hEx = parseFloat(svg.getAttribute('height'));
+    const exPx = size * 0.5;
+    const w = (isFinite(wEx) ? wEx : 10) * exPx;
+    const h = (isFinite(hEx) ? hEx : 2) * exPx;
+    svg.setAttribute('width', w.toFixed(2) + 'px');
+    svg.setAttribute('height', h.toFixed(2) + 'px');
+    // MathJax uses currentColor; bake the canvas ink into the standalone SVG.
+    const markup = svg.outerHTML.replace(/currentColor/g, color);
+    const url = URL.createObjectURL(new Blob([markup],
+      { type: 'image/svg+xml;charset=utf-8' }));
+    const img = new Image();
+    img.onload = () => {
+      entry.img = img;
+      entry.w = w;
+      entry.h = h;
+      entry.ready = true;
+      URL.revokeObjectURL(url);
+      draw();
+    };
+    img.onerror = () => {
+      entry.failed = true;
+      URL.revokeObjectURL(url);
+      draw();
+    };
+    img.src = url;
+  } catch (e) {
+    entry.failed = true;
+  }
+  return entry;
+}
+
 function noteFont(c) {
   return (c.bold ? 'bold ' : '') + (c.italic ? 'italic ' : '') +
          noteFontSize(c) + "px 'Segoe UI', sans-serif";
@@ -421,12 +485,36 @@ function drawTextNote(ctx, c, selected) {
   const text = c.value || '';
   if (!text) return;
   const size = noteFontSize(c);
+  const color = selected ? '#2f6fed' : '#10141a';
+  const tex = noteMathSource(text);
+  if (tex !== null) {
+    const math = noteMathImage(tex, size, color);
+    if (math.ready) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate((c.rot || 0) * Math.PI / 180);
+      ctx.scale(c.flip_h ? -1 : 1, c.flip_v ? -1 : 1);
+      ctx.drawImage(math.img, -math.w / 2, -math.h / 2, math.w, math.h);
+      if (c.underline) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1, size / 16);
+        ctx.beginPath();
+        ctx.moveTo(-math.w / 2, math.h * 0.45);
+        ctx.lineTo(math.w / 2, math.h * 0.45);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+    // Until the SVG image is ready (or if MathJax is unavailable), fall
+    // through to the raw text so the note is never invisible.
+  }
   ctx.save();
   ctx.translate(c.x, c.y);
   ctx.rotate((c.rot || 0) * Math.PI / 180);
   ctx.scale(c.flip_h ? -1 : 1, c.flip_v ? -1 : 1);
   ctx.font = noteFont(c);
-  ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+  ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, 0, 0);
@@ -569,7 +657,7 @@ function drawComponents(ctx, doc) {
       // A quarter-turned transistor reads horizontally, but its reference
       // above the body covers the device. The values below are already in a
       // good place, so put the reference beside the first value line instead.
-      let y = box[3] + (isAmp ? 7 : 2);
+      let y = box[3] + (isAmp ? 11 : 2);
       const first = value || (paras.length ? paras[0] : '');
       if (isTrans) {
         ctx.textBaseline = 'top';
@@ -629,7 +717,7 @@ function drawComponents(ctx, doc) {
       } else {
         ctx.textBaseline = 'bottom';
         ctx.fillText(c.ref, x, cy - 1);
-        y = cy + (isAmp ? 4 : 1);
+        y = cy + (isAmp ? 7 : 1);
       }
       if (value) {
         ctx.fillStyle = '#3a4150';
@@ -1531,7 +1619,10 @@ function renderProps() {
       const text = document.createElement('input');
       text.type = 'text';
       text.value = c.value || '';
-      text.placeholder = c.kind === 'ATEXT' ? 'Text' : 'Port name';
+      text.placeholder = c.kind === 'ATEXT' ? 'Text or $formula$' : 'Port name';
+      text.title = c.kind === 'ATEXT'
+        ? 'Wrap math in $...$ or \\(...\\) to render it as LaTeX'
+        : 'Port name';
       text.addEventListener('change', () =>
         docSet([{ op: 'value', ref: ref, field: 'value', text: text.value }]));
       row(c.kind === 'ATEXT' ? 'Text' : 'Port', text);
@@ -1561,6 +1652,10 @@ function renderProps() {
         styleToggle('Bold', 'bold', c.bold);
         styleToggle('Italic', 'italic', c.italic);
         styleToggle('Underline', 'underline', c.underline);
+        const mathHint = document.createElement('div');
+        mathHint.className = 'status';
+        mathHint.textContent = 'Use $...$ or \\(...\\) for LaTeX math.';
+        host.appendChild(mathHint);
       }
       return;
     }
