@@ -112,8 +112,13 @@ const char* envlp_symbol_art() {
         syms::Kind::ANNOT_ARROW, syms::Kind::ANNOT_AND,
         syms::Kind::ANNOT_OR,    syms::Kind::ANNOT_NOT,
         syms::Kind::ANNOT_NAND,  syms::Kind::ANNOT_NOR,
-        syms::Kind::ANNOT_XOR,   syms::Kind::ANNOT_ADC,
-        syms::Kind::ANNOT_DAC,   syms::Kind::ANNOT_SWITCH,
+        syms::Kind::ANNOT_XOR,   syms::Kind::ANNOT_XNOR,
+        syms::Kind::ANNOT_ADC,   syms::Kind::ANNOT_DAC,
+        syms::Kind::ANNOT_SWITCH, syms::Kind::ANNOT_SPDT,
+        syms::Kind::ANNOT_TGATE, syms::Kind::ANNOT_COMPARATOR,
+        syms::Kind::ANNOT_SUM,   syms::Kind::ANNOT_MUL,
+        syms::Kind::ANNOT_CIRCLE, syms::Kind::ANNOT_RECT,
+        syms::Kind::ANNOT_TRIANGLE, syms::Kind::ANNOT_DIAMOND,
         syms::Kind::ANNOT_PIN,   syms::Kind::ANNOT_TEXT,
         syms::Kind::ANNOT_DOT};
     std::string js = "{\"ok\":true,\"kinds\":{";

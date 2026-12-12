@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '95';
+const BUILD = '96';
 
 const $ = (id) => document.getElementById(id);
 
@@ -687,6 +687,7 @@ function bindPanel() {
       // queued net-label placement must not survive the switch (the desktop
       // clears both in set_tool).
       ED.placing = null;
+      ED.arrowDraft = null;
       ED.labelQueue = [];
       ED.tool = b.dataset.tool;
       syncTools();

@@ -44,9 +44,19 @@ std::string kind_token(Kind k) {
         case Kind::ANNOT_NAND: return "ANAND";
         case Kind::ANNOT_NOR: return "ANOR";
         case Kind::ANNOT_XOR: return "AXOR";
+        case Kind::ANNOT_XNOR: return "AXNOR";
         case Kind::ANNOT_ADC: return "AADC";
         case Kind::ANNOT_DAC: return "ADAC";
         case Kind::ANNOT_SWITCH: return "ASW";
+        case Kind::ANNOT_SPDT: return "ASPDT";
+        case Kind::ANNOT_TGATE: return "ATG";
+        case Kind::ANNOT_COMPARATOR: return "ACOMP";
+        case Kind::ANNOT_SUM: return "ASUM";
+        case Kind::ANNOT_MUL: return "AMUL";
+        case Kind::ANNOT_CIRCLE: return "ACIRC";
+        case Kind::ANNOT_RECT: return "ARECT";
+        case Kind::ANNOT_TRIANGLE: return "ATRI";
+        case Kind::ANNOT_DIAMOND: return "ADIAM";
         case Kind::ANNOT_PIN: return "APIN";
         case Kind::ANNOT_TEXT: return "ATEXT";
         case Kind::ANNOT_DOT: return "ADOT";
@@ -92,9 +102,19 @@ std::string kind_display(Kind k) {
         case Kind::ANNOT_NAND: return "NAND gate";
         case Kind::ANNOT_NOR: return "NOR gate";
         case Kind::ANNOT_XOR: return "XOR gate";
+        case Kind::ANNOT_XNOR: return "XNOR gate";
         case Kind::ANNOT_ADC: return "ADC";
         case Kind::ANNOT_DAC: return "DAC";
-        case Kind::ANNOT_SWITCH: return "Switch";
+        case Kind::ANNOT_SWITCH: return "SPST switch";
+        case Kind::ANNOT_SPDT: return "SPDT switch";
+        case Kind::ANNOT_TGATE: return "Transmission gate";
+        case Kind::ANNOT_COMPARATOR: return "Comparator";
+        case Kind::ANNOT_SUM: return "Summing junction";
+        case Kind::ANNOT_MUL: return "Multiplier";
+        case Kind::ANNOT_CIRCLE: return "Circle";
+        case Kind::ANNOT_RECT: return "Rectangle";
+        case Kind::ANNOT_TRIANGLE: return "Triangle";
+        case Kind::ANNOT_DIAMOND: return "Diamond";
         case Kind::ANNOT_PIN: return "Pin";
         case Kind::ANNOT_TEXT: return "Text";
         case Kind::ANNOT_DOT: return "Dot";
@@ -140,9 +160,19 @@ std::string ref_prefix(Kind k) {
         case Kind::ANNOT_NAND:
         case Kind::ANNOT_NOR:
         case Kind::ANNOT_XOR:
+        case Kind::ANNOT_XNOR:
         case Kind::ANNOT_ADC:
         case Kind::ANNOT_DAC:
         case Kind::ANNOT_SWITCH:
+        case Kind::ANNOT_SPDT:
+        case Kind::ANNOT_TGATE:
+        case Kind::ANNOT_COMPARATOR:
+        case Kind::ANNOT_SUM:
+        case Kind::ANNOT_MUL:
+        case Kind::ANNOT_CIRCLE:
+        case Kind::ANNOT_RECT:
+        case Kind::ANNOT_TRIANGLE:
+        case Kind::ANNOT_DIAMOND:
         case Kind::ANNOT_PIN:
         case Kind::ANNOT_TEXT:
         case Kind::ANNOT_DOT: return "A";
@@ -161,8 +191,12 @@ bool kind_from_token(const std::string& t, Kind& out) {
         Kind::ANNOT_PLUS, Kind::ANNOT_MINUS, Kind::ANNOT_ARROW,
         Kind::ANNOT_AND, Kind::ANNOT_OR, Kind::ANNOT_NOT,
         Kind::ANNOT_NAND, Kind::ANNOT_NOR, Kind::ANNOT_XOR,
-        Kind::ANNOT_ADC, Kind::ANNOT_DAC, Kind::ANNOT_SWITCH,
-        Kind::ANNOT_PIN, Kind::ANNOT_TEXT, Kind::ANNOT_DOT};
+        Kind::ANNOT_XNOR, Kind::ANNOT_ADC, Kind::ANNOT_DAC,
+        Kind::ANNOT_SWITCH, Kind::ANNOT_SPDT, Kind::ANNOT_TGATE,
+        Kind::ANNOT_COMPARATOR, Kind::ANNOT_SUM, Kind::ANNOT_MUL,
+        Kind::ANNOT_CIRCLE, Kind::ANNOT_RECT, Kind::ANNOT_TRIANGLE,
+        Kind::ANNOT_DIAMOND, Kind::ANNOT_PIN, Kind::ANNOT_TEXT,
+        Kind::ANNOT_DOT};
     for (Kind k : all) {
         if (kind_token(k) == t) {
             out = k;
@@ -264,7 +298,25 @@ std::vector<std::string> pin_names(Kind k) {
         case Kind::GM:
         case Kind::IS:
         case Kind::SBLK: return {"in", "out"};
-        default: return {}; // annotations have no pins
+        // Drawing-only connection points. They are not electrical nodes, but
+        // naming them keeps the wiring UI and the SVG/art geometry readable.
+        case Kind::ANNOT_AND:
+        case Kind::ANNOT_OR:
+        case Kind::ANNOT_NAND:
+        case Kind::ANNOT_NOR:
+        case Kind::ANNOT_XOR:
+        case Kind::ANNOT_XNOR: return {"A", "B", "Y"};
+        case Kind::ANNOT_NOT: return {"A", "Y"};
+        case Kind::ANNOT_ADC:
+        case Kind::ANNOT_DAC: return {"in", "out"};
+        case Kind::ANNOT_SWITCH: return {"1", "2"};
+        case Kind::ANNOT_SPDT: return {"COM", "A", "B"};
+        case Kind::ANNOT_TGATE: return {"in", "out", "ctrl", "ctrl_b"};
+        case Kind::ANNOT_COMPARATOR: return {"IN+", "IN-", "OUT"};
+        case Kind::ANNOT_SUM:
+        case Kind::ANNOT_MUL: return {"A", "B", "Y"};
+        case Kind::ANNOT_PIN: return {"PORT"};
+        default: return {}; // shapes/arrow/text/plus/minus/dot have no pins
     }
 }
 

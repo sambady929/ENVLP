@@ -226,6 +226,16 @@ std::string geometry() {
         js << ",\"bold\":" << (c.note_bold ? "true" : "false");
         js << ",\"italic\":" << (c.note_italic ? "true" : "false");
         js << ",\"underline\":" << (c.note_underline ? "true" : "false");
+        js << ",\"stroke\":" << q(c.note_stroke);
+        js << ",\"fill\":" << q(c.note_fill);
+        js << ",\"filled\":" << (c.note_filled ? "true" : "false");
+        js << ",\"points\":[";
+        for (size_t pi = 0; pi < c.note_pts.size(); ++pi) {
+            if (pi) js << ",";
+            js << "[" << num(c.note_pts[pi].first) << ","
+               << num(c.note_pts[pi].second) << "]";
+        }
+        js << "]";
         // The editor only offers a value field where one is meaningful; the
         // label and unit come from the same core helpers as the desktop app.
         js << ",\"has_value\":" << (syms::has_value(c.kind) ? "true" : "false");
@@ -410,10 +420,15 @@ const char* envlp_doc_palette() {
                          syms::Kind::ANNOT_ARROW, syms::Kind::ANNOT_AND,
                          syms::Kind::ANNOT_OR, syms::Kind::ANNOT_NOT,
                          syms::Kind::ANNOT_NAND, syms::Kind::ANNOT_NOR,
-                         syms::Kind::ANNOT_XOR, syms::Kind::ANNOT_ADC,
-                         syms::Kind::ANNOT_DAC, syms::Kind::ANNOT_SWITCH,
-                         syms::Kind::ANNOT_PIN, syms::Kind::ANNOT_TEXT,
-                         syms::Kind::ANNOT_DOT})
+                         syms::Kind::ANNOT_XOR, syms::Kind::ANNOT_XNOR,
+                         syms::Kind::ANNOT_COMPARATOR,
+                         syms::Kind::ANNOT_SWITCH, syms::Kind::ANNOT_SPDT,
+                         syms::Kind::ANNOT_TGATE, syms::Kind::ANNOT_ADC,
+                         syms::Kind::ANNOT_DAC, syms::Kind::ANNOT_SUM,
+                         syms::Kind::ANNOT_MUL, syms::Kind::ANNOT_CIRCLE,
+                         syms::Kind::ANNOT_RECT, syms::Kind::ANNOT_TRIANGLE,
+                         syms::Kind::ANNOT_DIAMOND, syms::Kind::ANNOT_PIN,
+                         syms::Kind::ANNOT_TEXT, syms::Kind::ANNOT_DOT})
         emit(k, "note");
     js << "]}";
     return dup(js.str());
@@ -454,6 +469,30 @@ const char* envlp_doc_set(const char* ops_json) {
             c.kind = k;
             c.nodes.assign(syms::pin_count(k), "");
             c.value_text = get(o, "value");
+            c.note_stroke = get(o, "stroke", "#10141a");
+            c.note_fill = get(o, "fill", "#ffffff");
+            c.note_filled = getb(o, "filled", false);
+            {
+                const std::string raw = get(o, "points");
+                size_t start = 0;
+                while (start < raw.size()) {
+                    size_t semi = raw.find(';', start);
+                    std::string item = raw.substr(start, semi == std::string::npos
+                                                            ? std::string::npos
+                                                            : semi - start);
+                    const size_t comma = item.find(',');
+                    if (comma != std::string::npos) {
+                        try {
+                            c.note_pts.push_back(
+                                {std::stod(item.substr(0, comma)),
+                                 std::stod(item.substr(comma + 1))});
+                        } catch (...) {
+                        }
+                    }
+                    if (semi == std::string::npos) break;
+                    start = semi + 1;
+                }
+            }
             const std::string ref = g_doc.add(c, getn(o, "x", 0), getn(o, "y", 0));
             // The orientation of the placed part (the ghost's rotation and
             // flips), so the browser can place a part the way the desktop's
@@ -760,6 +799,12 @@ const char* envlp_doc_set(const char* ops_json) {
                     c.note_italic = getb(o, "value", false);
                 } else if (field == "underline") {
                     c.note_underline = getb(o, "value", false);
+                } else if (field == "stroke") {
+                    c.note_stroke = get(o, "value", "#10141a");
+                } else if (field == "fill") {
+                    c.note_fill = get(o, "value", "#ffffff");
+                } else if (field == "filled") {
+                    c.note_filled = getb(o, "value", false);
                 }
             }
             g_doc.dirty = true;
@@ -857,6 +902,32 @@ const char* envlp_doc_set(const char* ops_json) {
                                                              getn(o, "y", 0)});
             if (li >= 0 && li < int(g_doc.labels.size()))
                 g_doc.labels[li].name = get(o, "name");
+        } else if (op == "move_label") {
+            int li = int(getn(o, "i", -1));
+            if (li < 0 || li >= int(g_doc.labels.size())) {
+                error = "no such label";
+                continue;
+            }
+            g_doc.labels[li].pt = {getn(o, "x", g_doc.labels[li].pt.first),
+                                   getn(o, "y", g_doc.labels[li].pt.second)};
+            g_doc.dirty = true;
+        } else if (op == "rename_label") {
+            int li = int(getn(o, "i", -1));
+            if (li < 0 || li >= int(g_doc.labels.size())) {
+                error = "no such label";
+                continue;
+            }
+            g_doc.labels[li].name = get(o, "name");
+            g_doc.dirty = true;
+        } else if (op == "label_font") {
+            int li = int(getn(o, "i", -1));
+            if (li < 0 || li >= int(g_doc.labels.size())) {
+                error = "no such label";
+                continue;
+            }
+            g_doc.labels[li].font_size =
+                std::max(6, std::min(96, int(getn(o, "size", 9))));
+            g_doc.dirty = true;
         } else if (op == "delete_label") {
             int li = int(getn(o, "i", -1));
             if (li >= 0 && li < int(g_doc.labels.size()))

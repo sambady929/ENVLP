@@ -87,11 +87,17 @@ std::vector<Pt> pin_offsets(Kind k) {
     case Kind::ANNOT_OR: return {{-30, -10}, {-30, 10}, {20, 0}};
     case Kind::ANNOT_NAND:
     case Kind::ANNOT_NOR:
-    case Kind::ANNOT_XOR: return {{-30, -10}, {-30, 10}, {30, 0}};
+    case Kind::ANNOT_XOR:
+    case Kind::ANNOT_XNOR: return {{-30, -10}, {-30, 10}, {30, 0}};
     case Kind::ANNOT_NOT: return {{-30, 0}, {20, 0}};
     case Kind::ANNOT_ADC: return {{-50, 0}, {40, 0}};
     case Kind::ANNOT_DAC: return {{-40, 0}, {50, 0}};
     case Kind::ANNOT_SWITCH: return {{-20, 0}, {20, 0}};
+    case Kind::ANNOT_SPDT: return {{-20, 0}, {20, -10}, {20, 10}};
+    case Kind::ANNOT_TGATE: return {{-30, 0}, {30, 0}, {0, -30}, {0, 30}};
+    case Kind::ANNOT_COMPARATOR: return {{-40, 10}, {-40, -10}, {30, 0}};
+    case Kind::ANNOT_SUM:
+    case Kind::ANNOT_MUL: return {{-20, 0}, {0, 20}, {20, 0}};
     case Kind::ANNOT_PIN: return {{0, 16}};
     default:
         return {}; // arrow/text/plus/minus/dot have no connection points
@@ -192,6 +198,7 @@ Pt pin_outward(const syms::Component& c, const Placement& pl, int pin_index) {
     case Kind::ANNOT_OR:
     case Kind::ANNOT_NOR:
     case Kind::ANNOT_XOR:
+    case Kind::ANNOT_XNOR:
         local = (pin_index >= 2) ? Pt{1, 0} : Pt{-1, 0};
         break;
     case Kind::ANNOT_NOT:
@@ -199,6 +206,24 @@ Pt pin_outward(const syms::Component& c, const Placement& pl, int pin_index) {
     case Kind::ANNOT_DAC:
     case Kind::ANNOT_SWITCH:
         local = (pin_index == 0) ? Pt{-1, 0} : Pt{1, 0};
+        break;
+    case Kind::ANNOT_SPDT:
+        local = (pin_index == 0) ? Pt{-1, 0} : Pt{1, 0};
+        break;
+    case Kind::ANNOT_TGATE:
+        if (pin_index == 0) local = {-1, 0};
+        else if (pin_index == 1) local = {1, 0};
+        else if (pin_index == 2) local = {0, -1};
+        else local = {0, 1};
+        break;
+    case Kind::ANNOT_COMPARATOR:
+        local = (pin_index >= 2) ? Pt{1, 0} : Pt{-1, 0};
+        break;
+    case Kind::ANNOT_SUM:
+    case Kind::ANNOT_MUL:
+        if (pin_index == 0) local = {-1, 0};
+        else if (pin_index == 1) local = {0, 1};
+        else local = {1, 0};
         break;
     case Kind::ANNOT_PIN:
         local = {0, 1};
@@ -273,15 +298,47 @@ LocalBox body_local_box(Kind k) {
     case Kind::ANNOT_OR: return {-31, -19, 21, 19};
     case Kind::ANNOT_NOR: return {-31, -19, 31, 19};
     case Kind::ANNOT_XOR: return {-31, -19, 31, 19};
+    case Kind::ANNOT_XNOR: return {-31, -19, 31, 19};
     case Kind::ANNOT_NOT: return {-31, -17, 21, 17};
     case Kind::ANNOT_ADC: return {-52, -22, 42, 22};
     case Kind::ANNOT_DAC: return {-42, -22, 52, 22};
     case Kind::ANNOT_SWITCH: return {-20, -12, 20, 12};
+    case Kind::ANNOT_SPDT: return {-20, -14, 20, 14};
+    case Kind::ANNOT_TGATE: return {-26, -20, 26, 20};
+    case Kind::ANNOT_COMPARATOR: return {-32, -30, 32, 30};
+    case Kind::ANNOT_SUM:
+    case Kind::ANNOT_MUL: return {-22, -20, 22, 22};
+    case Kind::ANNOT_CIRCLE: return {-20, -20, 20, 20};
+    case Kind::ANNOT_RECT: return {-22, -16, 22, 16};
+    case Kind::ANNOT_TRIANGLE: return {-22, -20, 22, 18};
+    case Kind::ANNOT_DIAMOND: return {-22, -22, 22, 22};
     case Kind::ANNOT_PIN: return {-8, -8, 8, 18};
     case Kind::ANNOT_TEXT: return {-12, -10, 12, 10};
     case Kind::ANNOT_DOT: return {-6, -6, 6, 6};
     }
     return {0, 0, 0, 0};
+}
+
+// The multi-segment arrow stores its own local polyline, so its grab box must
+// follow that run instead of the palette's default straight-arrow box.
+LocalBox component_body_local_box(const syms::Component& c) {
+    if (c.kind == Kind::ANNOT_ARROW && !c.note_pts.empty()) {
+        LocalBox b{c.note_pts[0].first, c.note_pts[0].second,
+                   c.note_pts[0].first, c.note_pts[0].second};
+        for (const auto& p : c.note_pts) {
+            b.x0 = std::min(b.x0, p.first);
+            b.y0 = std::min(b.y0, p.second);
+            b.x1 = std::max(b.x1, p.first);
+            b.y1 = std::max(b.y1, p.second);
+        }
+        const double head = 10.0; // arrowhead clearance
+        b.x0 -= head;
+        b.y0 -= head;
+        b.x1 += head;
+        b.y1 += head;
+        return b;
+    }
+    return body_local_box(c.kind);
 }
 
 // The text/port notations have content-dependent bounds: the glyph alone is
@@ -353,11 +410,12 @@ void symbol_bbox(const syms::Component& c, const Placement& pl, double& x0,
     };
     acc({pl.x, pl.y});
     for (size_t i = 0; i < offs.size(); ++i) {
-        Pt r = transform_pt(offs[i], pl);
+        Pt r = syms::is_annotation(c.kind) ? annotation_transform_pt(offs[i], pl)
+                                           : transform_pt(offs[i], pl);
         acc({pl.x + r.first, pl.y + r.second});
     }
     // Union in the drawn body so labels sit beside the artwork, not on it.
-    LocalBox lb = body_local_box(c.kind);
+    LocalBox lb = component_body_local_box(c);
     Pt corners[4] = {{lb.x0, lb.y0}, {lb.x1, lb.y0},
                      {lb.x1, lb.y1}, {lb.x0, lb.y1}};
     for (const auto& cpt : corners) {
@@ -378,7 +436,7 @@ void symbol_body_bbox(const syms::Component& c, const Placement& pl,
         note_world_box(c, pl, pad, x0, y0, x1, y1);
         return;
     }
-    LocalBox lb = body_local_box(c.kind);
+    LocalBox lb = component_body_local_box(c);
     double bx0 = 1e18, by0 = 1e18, bx1 = -1e18, by1 = -1e18;
     auto acc = [&](Pt w) {
         bx0 = std::min(bx0, w.first);

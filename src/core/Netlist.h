@@ -1,6 +1,7 @@
 #pragma once
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace syms {
@@ -46,8 +47,11 @@ enum class Kind {
     // pins, take no part in the netlist or the analysis, and exist so a
     // schematic can be annotated the way an application note is.
     ANNOT_PLUS, ANNOT_MINUS, ANNOT_ARROW, ANNOT_AND, ANNOT_OR,
-    ANNOT_NOT, ANNOT_NAND, ANNOT_NOR, ANNOT_XOR, ANNOT_ADC, ANNOT_DAC,
-    ANNOT_SWITCH, ANNOT_PIN, ANNOT_TEXT, ANNOT_DOT
+    ANNOT_NOT, ANNOT_NAND, ANNOT_NOR, ANNOT_XOR, ANNOT_XNOR,
+    ANNOT_ADC, ANNOT_DAC, ANNOT_SWITCH, ANNOT_SPDT, ANNOT_TGATE,
+    ANNOT_COMPARATOR, ANNOT_SUM, ANNOT_MUL,
+    ANNOT_CIRCLE, ANNOT_RECT, ANNOT_TRIANGLE, ANNOT_DIAMOND,
+    ANNOT_PIN, ANNOT_TEXT, ANNOT_DOT
 };
 
 std::string kind_token(Kind k);   // "R", "NMOS", ...
@@ -80,8 +84,13 @@ inline bool is_annotation(Kind k) {
            k == Kind::ANNOT_ARROW || k == Kind::ANNOT_AND ||
            k == Kind::ANNOT_OR || k == Kind::ANNOT_NOT ||
            k == Kind::ANNOT_NAND || k == Kind::ANNOT_NOR ||
-           k == Kind::ANNOT_XOR || k == Kind::ANNOT_ADC ||
-           k == Kind::ANNOT_DAC || k == Kind::ANNOT_SWITCH ||
+           k == Kind::ANNOT_XOR || k == Kind::ANNOT_XNOR ||
+           k == Kind::ANNOT_ADC || k == Kind::ANNOT_DAC ||
+           k == Kind::ANNOT_SWITCH || k == Kind::ANNOT_SPDT ||
+           k == Kind::ANNOT_TGATE || k == Kind::ANNOT_COMPARATOR ||
+           k == Kind::ANNOT_SUM || k == Kind::ANNOT_MUL ||
+           k == Kind::ANNOT_CIRCLE || k == Kind::ANNOT_RECT ||
+           k == Kind::ANNOT_TRIANGLE || k == Kind::ANNOT_DIAMOND ||
            k == Kind::ANNOT_PIN || k == Kind::ANNOT_TEXT ||
            k == Kind::ANNOT_DOT;
 }
@@ -130,6 +139,14 @@ struct Component {
     bool note_bold = false;
     bool note_italic = false;
     bool note_underline = false;
+    // Presentation for the drawing-only objects. `note_pts` is a local-frame
+    // polyline for the multi-segment arrow; the other notation kinds ignore
+    // it. Shapes use `note_stroke`/`note_fill`, with `note_filled` deciding
+    // whether the fill is painted at all.
+    std::vector<std::pair<double, double>> note_pts;
+    std::string note_stroke = "#10141a";
+    std::string note_fill = "#ffffff";
+    bool note_filled = false;
     bool show_ref = true;                 // draw the reference designator
     int ref_font_size = 16;               // reference designator size (px/pt)
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps

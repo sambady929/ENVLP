@@ -2381,6 +2381,22 @@ std::string Document::serialize() const {
         if (!c.show_ref) o << " show-ref=\"false\"";
         if (c.ref_font_size != 16)
             o << " ref-font-size=\"" << c.ref_font_size << "\"";
+        if (syms::is_annotation(c.kind)) {
+            if (c.note_stroke != "#10141a")
+                o << " stroke=\"" << xml_escape(c.note_stroke) << "\"";
+            if (c.note_fill != "#ffffff")
+                o << " fill=\"" << xml_escape(c.note_fill) << "\"";
+            if (c.note_filled) o << " filled=\"true\"";
+            if (!c.note_pts.empty()) {
+                o << " points=\"";
+                for (size_t pi = 0; pi < c.note_pts.size(); ++pi) {
+                    if (pi) o << ";";
+                    o << fmt_num(c.note_pts[pi].first) << ","
+                      << fmt_num(c.note_pts[pi].second);
+                }
+                o << "\"";
+            }
+        }
         o << ">\n";
         auto pn = syms::pin_names(c.kind);
         for (size_t pi = 0; pi < pn.size(); ++pi)
@@ -2745,6 +2761,30 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.note_underline = parse_bool(x.attr("underline", "false"), false);
             c.show_ref = parse_bool(x.attr("show-ref", "true"), true);
             c.ref_font_size = int(node_num(x, "ref-font-size", 16.0));
+            c.note_stroke = x.attr("stroke", "#10141a");
+            c.note_fill = x.attr("fill", "#ffffff");
+            c.note_filled = parse_bool(x.attr("filled", "false"), false);
+            {
+                const std::string raw = x.attr("points");
+                size_t start = 0;
+                while (start < raw.size()) {
+                    size_t semi = raw.find(';', start);
+                    std::string item = raw.substr(start, semi == std::string::npos
+                                                            ? std::string::npos
+                                                            : semi - start);
+                    size_t comma = item.find(',');
+                    if (comma != std::string::npos) {
+                        try {
+                            c.note_pts.push_back(
+                                {std::stod(item.substr(0, comma)),
+                                 std::stod(item.substr(comma + 1))});
+                        } catch (...) {
+                        }
+                    }
+                    if (semi == std::string::npos) break;
+                    start = semi + 1;
+                }
+            }
             c.nodes.assign(syms::pin_count(kind), "");
             for (const auto& ch : x.children) {
                 if (ch.name == "pin") {

@@ -276,7 +276,7 @@ void draw_vcvs(Ctx& t, Kind k) {
     // The name of the source inside the box, so the four of them are told
     // apart: in SPICE a VCCS is also called a "G source", and a letter in
     // the box only reads as a keyboard shortcut.
-    t.text(k == Kind::E ? "VCVS" : "VCCS", 0, -2.0, true);
+    t.text(k == Kind::E ? "VCVS" : "VCCS", 0, -4.0, true);
     // polarity marks just outside the box, at the pin rows
     t.w(kWire);
     t.line(-23, -10, -19, -10);
@@ -296,7 +296,7 @@ void draw_body_ccvs_cccs(Ctx& t, Kind k) {
     t.w(kBody);
     t.polyline({{-26, -20}, {26, -20}, {26, 20}, {-26, 20}}, true);
     // The name of the source inside the box (see draw_vcvs).
-    t.text(k == Kind::CCVS ? "CCVS" : "CCCS", 0, -2.0, true);
+    t.text(k == Kind::CCVS ? "CCVS" : "CCCS", 0, -4.0, true);
     // input port polarity marks just outside the box
     t.w(kWire);
     t.line(-23, -10, -19, -10);
@@ -462,7 +462,7 @@ void draw_ratio(Ctx& t, const std::string& mark) {
     t.line(22, 0, 30, 0);
     t.w(kBody);
     t.polyline({{-22, -22}, {22, -22}, {22, 22}, {-22, 22}}, true);
-    t.text(mark, 0, -2.0, true);
+    t.text(mark, 0, -4.0, true);
 }
 
 // standalone mutual-coupling marker: a literal letter K
@@ -580,15 +580,22 @@ void draw_annotation(Ctx& t, Kind k) {
         }
         break;
     }
-    case Kind::ANNOT_XOR: {
+    case Kind::ANNOT_XOR:
+    case Kind::ANNOT_XNOR: {
         t.w(kWire);
         t.line(-30, -10, -15.769, -10);
         t.line(-30, 10, -15.456, 10);
         t.w(kBody);
         svg_path(t, kXorPath);
         svg_path(t, kXorInputPath);
-        t.w(kWire);
-        t.line(22.288, 0, 30, 0);
+        if (k == Kind::ANNOT_XNOR) {
+            t.circle(26.0, 0.0, 3.4);
+            t.w(kWire);
+            t.line(29.4, 0, 30, 0);
+        } else {
+            t.w(kWire);
+            t.line(22.288, 0, 30, 0);
+        }
         break;
     }
     case Kind::ANNOT_NOT:
@@ -619,11 +626,88 @@ void draw_annotation(Ctx& t, Kind k) {
         break;
     }
     case Kind::ANNOT_SWITCH:
+        // SPST: one contact pair and an open blade.
         t.line(-20, 0, -9, 0);
         t.circle(-6.5, 0, 2.5);
         t.line(-4, 0, 11, -9);
         t.circle(13.5, 0, 2.5);
         t.line(16, 0, 20, 0);
+        break;
+    case Kind::ANNOT_SPDT:
+        // Single pole, two throws: the blade points at the upper contact.
+        t.w(kWire);
+        t.line(-20, 0, -13, 0);
+        t.circle(-10, 0, 3);
+        t.line(-7, 0, 7, -9);
+        t.circle(10, -10, 3);
+        t.line(13, -10, 20, -10);
+        t.circle(10, 10, 3);
+        t.line(13, 10, 20, 10);
+        break;
+    case Kind::ANNOT_TGATE:
+        // A compact CMOS transmission-gate block: signal left/right, with
+        // complementary control leads above and below.
+        t.w(kWire);
+        t.line(-30, 0, -26, 0);
+        t.line(30, 0, 26, 0);
+        t.line(0, -30, 0, -20);
+        t.line(0, 30, 0, 20);
+        t.w(kBody);
+        t.polyline({{-26, -20}, {26, -20}, {26, 20}, {-26, 20}}, true);
+        t.text("TG", 0, -2.0, true);
+        break;
+    case Kind::ANNOT_COMPARATOR: {
+        // A textbook comparator triangle with explicit + and - inputs and a
+        // small hysteresis step inside, following the analog-canvas symbol.
+        t.w(kWire);
+        t.line(-40, 10, -30, 10);
+        t.line(-40, -10, -30, -10);
+        t.line(26, 0, 30, 0);
+        t.w(kBody);
+        t.polyline({{-30, -30}, {-30, 30}, {26, 0}}, true);
+        // input marks
+        t.line(-24, 12, -18, 12);
+        t.line(-21, 9, -21, 15);
+        t.line(-24, -12, -18, -12);
+        // hysteresis step
+        t.w(kWire);
+        t.polyline({{-16, -7}, {-10, -7}, {-10, 7}, {-4, 7}});
+        break;
+    }
+    case Kind::ANNOT_SUM:
+    case Kind::ANNOT_MUL: {
+        bool sum = k == Kind::ANNOT_SUM;
+        t.w(kWire);
+        t.line(-20, 0, -16, 0);
+        t.line(16, 0, 20, 0);
+        t.line(0, 16, 0, 20);
+        t.w(kBody);
+        t.circle(0, 0, 16);
+        t.w(kWire);
+        if (sum) {
+            t.line(-6, 0, 6, 0);
+            t.line(0, -6, 0, 6);
+        } else {
+            t.line(-4.243, -4.243, 4.243, 4.243);
+            t.line(-4.243, 4.243, 4.243, -4.243);
+        }
+        break;
+    }
+    case Kind::ANNOT_CIRCLE:
+        t.w(kBody);
+        t.circle(0, 0, 18);
+        break;
+    case Kind::ANNOT_RECT:
+        t.w(kBody);
+        t.polyline({{-22, -16}, {22, -16}, {22, 16}, {-22, 16}}, true);
+        break;
+    case Kind::ANNOT_TRIANGLE:
+        t.w(kBody);
+        t.polyline({{-22, 18}, {22, 18}, {0, -20}}, true);
+        break;
+    case Kind::ANNOT_DIAMOND:
+        t.w(kBody);
+        t.polyline({{0, -22}, {22, 0}, {0, 22}, {-22, 0}}, true);
         break;
     case Kind::ANNOT_PIN:
         t.circle(0, -7, 5);

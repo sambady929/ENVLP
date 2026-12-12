@@ -40,6 +40,7 @@ const ED = {
   wirePts: [],          // its points so far
   wireHFirst: true,     // Space swaps the route: horizontal-first or vertical-first
   labelQueue: [],       // net names waiting to be placed (the N key)
+  arrowDraft: null,     // multi-click polyline while placing a notation arrow
   pan: { x: 0, y: 0 },  // view offset in world units
   zoom: 1,
   mouse: { x: 0, y: 0 },
@@ -77,6 +78,8 @@ function resetWiringState() {
   ED.wireIndex = -1;
   ED.wirePts = [];
   ED.wireDrag = null;
+  ED.arrowDraft = null;
+  ED.selLabel = -1;
 }
 
 function docOpen(scx) {
@@ -111,6 +114,7 @@ function afterChange() {
   const live = new Set((ED.doc.components || []).map((c) => c.ref));
   ED.selection.forEach((r) => { if (!live.has(r)) ED.selection.delete(r); });
   if (ED.selWire >= (ED.doc.wires || []).length) ED.selWire = -1;
+  if (ED.selLabel >= (ED.doc.labels || []).length) ED.selLabel = -1;
   if (ED.doc.error) setStatus(ED.doc.error, true);
   renderProps();
   draw();
@@ -177,7 +181,8 @@ function draw() {
   drawJunctions(ctx, doc);
   drawLabels(ctx, doc);
   if (ED.wireFrom) drawWirePreview(ctx);
-  if (ED.placing) drawGhost(ctx);
+  if (ED.arrowDraft) drawArrowDraft(ctx);
+  if (ED.placing && !ED.arrowDraft) drawGhost(ctx);
   if (ED.labelQueue.length) drawPendingLabel(ctx);
 
   ctx.restore();
@@ -385,6 +390,7 @@ const TRANSISTOR_KINDS = new Set(['NMOS', 'PMOS', 'NPN', 'PNP']);
 // side-label branch and looked nothing like the op-amps next to them.
 const AMPLIFIER_KINDS = new Set(['OPAMP', 'OTA', 'FDOTA', 'GM', 'AMP',
                                  'FDOPAMP', 'NULLOR']);
+const SHAPE_KINDS = new Set(['ACIRC', 'ARECT', 'ATRI', 'ADIAM']);
 const UNIT_TEXT = { Ohm: 'Ω', F: 'F', H: 'H', S: 'S', V: 'V', A: 'A',
                     Hz: 'Hz', m: 'm', '': '' };
 
@@ -623,6 +629,93 @@ function drawPinNote(ctx, c, selected) {
   ctx.restore();
 }
 
+function drawArrowHead(ctx, x0, y0, x1, y1, size) {
+  const dx = x1 - x0, dy = y1 - y0;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return;
+  const ux = dx / len, uy = dy / len;
+  const px = -uy, py = ux;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x1 - ux * size + px * size * 0.5,
+             y1 - uy * size + py * size * 0.5);
+  ctx.lineTo(x1 - ux * size - px * size * 0.5,
+             y1 - uy * size - py * size * 0.5);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawShapeAnnotation(ctx, c, selected) {
+  const ink = selected ? '#2f6fed' : (c.stroke || '#10141a');
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = c.fill || '#ffffff';
+  ctx.beginPath();
+  if (c.kind === 'ACIRC') {
+    ctx.arc(0, 0, 18, 0, 2 * Math.PI);
+  } else if (c.kind === 'ARECT') {
+    ctx.rect(-22, -16, 44, 32);
+  } else if (c.kind === 'ATRI') {
+    ctx.moveTo(-22, 18); ctx.lineTo(22, 18); ctx.lineTo(0, -20);
+    ctx.closePath();
+  } else if (c.kind === 'ADIAM') {
+    ctx.moveTo(0, -22); ctx.lineTo(22, 0); ctx.lineTo(0, 22);
+    ctx.lineTo(-22, 0); ctx.closePath();
+  }
+  if (c.filled) ctx.fill();
+  ctx.stroke();
+}
+
+function drawArrowAnnotation(ctx, c, selected) {
+  const pts = c.points || [];
+  if (pts.length < 2) return;
+  const ink = selected ? '#2f6fed' : (c.stroke || '#10141a');
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; ++i) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.stroke();
+  const n = pts.length;
+  drawArrowHead(ctx, pts[n - 2][0], pts[n - 2][1], pts[n - 1][0],
+                pts[n - 1][1], 9);
+}
+
+function drawArrowDraft(ctx) {
+  const pts = (ED.arrowDraft && ED.arrowDraft.pts) || [];
+  if (!pts.length) return;
+  const preview = { x: ED.mouse.x, y: ED.mouse.y };
+  const last = pts[pts.length - 1];
+  const withMouse = (preview.x !== last.x || preview.y !== last.y)
+    ? pts.concat([preview]) : pts;
+  ctx.save();
+  ctx.strokeStyle = '#2f6fed';
+  ctx.fillStyle = '#2f6fed';
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(withMouse[0].x, withMouse[0].y);
+  for (let i = 1; i < withMouse.length; ++i)
+    ctx.lineTo(withMouse[i].x, withMouse[i].y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const n = withMouse.length;
+  if (n > 1)
+    drawArrowHead(ctx, withMouse[n - 2].x, withMouse[n - 2].y,
+                  withMouse[n - 1].x, withMouse[n - 1].y, 9);
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.5, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawComponents(ctx, doc) {
   for (const c of doc.components || []) {
     const art = ED.art && ED.art[c.kind];
@@ -636,6 +729,16 @@ function drawComponents(ctx, doc) {
     const rotSign = c.note ? 1 : -1;
     ctx.rotate(rotSign * (c.rot || 0) * Math.PI / 180);
     ctx.scale(c.flip_h ? -1 : 1, c.flip_v ? -1 : 1);
+    if (SHAPE_KINDS.has(c.kind)) {
+      drawShapeAnnotation(ctx, c, selected);
+      ctx.restore();
+      continue;
+    }
+    if (c.kind === 'AARROW' && c.points && c.points.length > 1) {
+      drawArrowAnnotation(ctx, c, selected);
+      ctx.restore();
+      continue;
+    }
     if (art) {
       ctx.fillStyle = '#10141a';
       for (const f of art.fill) ctx.fill(f);
@@ -881,7 +984,9 @@ function drawHud(ctx, W, H) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   let hint;
-  if (ED.placing) {
+  if (ED.arrowDraft) {
+    hint = 'arrow: click each corner; Enter or double-click finishes; Esc cancels';
+  } else if (ED.placing) {
     hint = 'click to place ' + ED.placing +
       (ED.placeRot ? '  (rotated ' + ED.placeRot + '°' +
         (ED.placeFlipH ? ', flipped' : '') + (ED.placeFlipV ? ', flipped' : '') + ')' : '') +
@@ -890,6 +995,8 @@ function drawHud(ctx, W, H) {
     hint = ED.wireFrom
       ? 'click each corner; click a pin to end (Enter/Esc)'
       : 'click a pin or a point to start a wire';
+  } else if (ED.selLabel >= 0) {
+    hint = 'net name selected — drag to move, edit the name on the right, Del removes it';
   } else if (ED.selWire >= 0) {
     hint = 'wire selected — Del removes it, N names its net';
   } else if (ED.selection.size) {
@@ -967,6 +1074,20 @@ function bindCanvas() {
     }
     if (e.button !== 0) return;
 
+    if (ED.placing === 'AARROW' || ED.arrowDraft) {
+      const p = { x: snap(w.x), y: snap(w.y) };
+      if (!ED.arrowDraft) {
+        ED.arrowDraft = { pts: [p] };
+        setStatus('Arrow: click each corner; Enter or double-click finishes; Esc cancels.');
+      } else {
+        const last = ED.arrowDraft.pts[ED.arrowDraft.pts.length - 1];
+        if (Math.hypot(p.x - last.x, p.y - last.y) > 0.5)
+          ED.arrowDraft.pts.push(p);
+      }
+      draw();
+      return;
+    }
+
     if (ED.placing) {
       const x = snap(w.x), y = snap(w.y);
       const op = { op: 'add', kind: ED.placing, x: x, y: y,
@@ -1003,6 +1124,12 @@ function bindCanvas() {
       ED.selection.clear();
       ED.selWire = -1; ED.selSeg = -1;
       ED.selLabel = li;
+      const l = ED.doc.labels[li];
+      ED.drag = {
+        mode: 'label', i: li, sx: w.x, sy: w.y,
+        ox: l.x, oy: l.y,
+      };
+      docSet([{ op: 'begin' }]);
       afterChange();
       return;
     }
@@ -1051,6 +1178,21 @@ function bindCanvas() {
     ED.selWire = -1;
     ED.drag = { mode: 'marquee', sx: w.x, sy: w.y, x0: w.x, y0: w.y, x1: w.x, y1: w.y };
     afterChange();
+  });
+
+  c.addEventListener('dblclick', (e) => {
+    if (ED.arrowDraft) {
+      e.preventDefault();
+      finishArrowDraft();
+      return;
+    }
+    const li = hitLabel(toWorld(e.clientX, e.clientY));
+    if (li < 0) return;
+    e.preventDefault();
+    ED.selLabel = li;
+    afterChange();
+    const input = document.querySelector('#props input[type=text]');
+    if (input) { input.focus(); input.select(); }
   });
 
   c.addEventListener('mousemove', (e) => {
@@ -1106,6 +1248,15 @@ function bindCanvas() {
       docSet([{ op: 'move_wire', wire: ED.drag.wire, seg: ED.drag.seg, dx: ddx, dy: ddy }]);
       return;
     }
+    if (ED.drag.mode === 'label') {
+      // Move only the displayed text point; its anchor stays attached to the
+      // net, so dragging a name never changes connectivity.
+      const dx = snap(w.x - ED.drag.sx), dy = snap(w.y - ED.drag.sy);
+      if (!dx && !dy) return;
+      docSet([{ op: 'move_label', i: ED.drag.i,
+                x: ED.drag.ox + dx, y: ED.drag.oy + dy }]);
+      return;
+    }
     if (ED.drag.mode === 'marquee') {
       ED.drag.x1 = w.x; ED.drag.y1 = w.y;
       const ctx = canvas().getContext('2d');
@@ -1155,6 +1306,7 @@ function bindCanvas() {
     }
     if (ED.drag && ED.drag.mode === 'move') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'wire') docSet([{ op: 'end' }]);
+    if (ED.drag && ED.drag.mode === 'label') docSet([{ op: 'end' }]);
     if (ED.drag) { ED.drag = null; afterChange(); }
   });
 
@@ -1198,6 +1350,7 @@ function bindKeys() {
     if (k === 'Escape') {
       // Cancel whatever is in progress: the armed part, the wire being
       // drawn, the queued net names and the selection -- the desktop's Esc.
+      ED.arrowDraft = null;
       ED.placing = null;
       endWiring();
       ED.labelQueue = [];
@@ -1216,6 +1369,11 @@ function bindKeys() {
         return;
       }
       deleteSel();
+      return;
+    }
+    if (k === 'Enter' && ED.arrowDraft) {
+      e.preventDefault();
+      finishArrowDraft();
       return;
     }
     if (k === 'Enter' && ED.tool === 'wire' && ED.wireFrom) {
@@ -1311,10 +1469,32 @@ function bindKeys() {
 }
 
 // Arm a part for placement (the palette does the same by click).
+function finishArrowDraft() {
+  const draft = ED.arrowDraft;
+  ED.arrowDraft = null;
+  if (!draft || draft.pts.length < 2) {
+    ED.placing = null;
+    setStatus('');
+    syncPalette();
+    draw();
+    return;
+  }
+  const origin = draft.pts[0];
+  const points = draft.pts
+    .map((p) => (p.x - origin.x) + ',' + (p.y - origin.y))
+    .join(';');
+  docSet([{ op: 'add', kind: 'AARROW', x: origin.x, y: origin.y,
+            points: points, stroke: '#10141a' }]);
+  ED.placing = null;
+  syncPalette();
+  setStatus('');
+}
+
 function armPlacement(token) {
   // Leaving the wire tool finishes the wire (and joins it to a neighbour it
   // meets end to end), exactly like the desktop's tool switch.
   if (ED.tool === 'wire') endWiring();
+  ED.arrowDraft = null;
   ED.labelQueue = [];
   ED.placing = token;
   ED.placeRot = 0; ED.placeFlipH = false; ED.placeFlipV = false;
@@ -1599,14 +1779,15 @@ function syncTools() {
   });
 }
 
-// The component menu (the I key): every part in one list, the way the
-// desktop's "instance" menu works.
+// The component menu (the I key): the electrical parts only. Notation has its
+// own palette tab and must not shadow the real symbolic components here.
 function openComponentList() {
   const dlg = document.getElementById('components');
   if (!dlg) return;
   const host = dlg.querySelector('.clist');
   host.innerHTML = '';
   for (const k of ED.palette) {
+    if ((k.group || 'part') !== 'part') continue;
     const b = document.createElement('button');
     b.className = 'citem';
     b.textContent = k.label;
@@ -1654,6 +1835,30 @@ const isSource = (kind) => kind === 'V' || kind === 'I';
 function renderProps() {
   const host = document.getElementById('props');
   host.innerHTML = '';
+  if (ED.selLabel >= 0 && ED.doc.labels && ED.doc.labels[ED.selLabel]) {
+    const l = ED.doc.labels[ED.selLabel];
+    const title = document.createElement('div');
+    title.className = 'ttl';
+    title.textContent = 'Net label';
+    host.appendChild(title);
+    const row = document.createElement('div');
+    row.className = 'prow';
+    const lab = document.createElement('span');
+    lab.textContent = 'Name';
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.value = l.name || '';
+    name.addEventListener('change', () =>
+      docSet([{ op: 'rename_label', i: ED.selLabel, name: name.value }]));
+    row.appendChild(lab);
+    row.appendChild(name);
+    host.appendChild(row);
+    const hint = document.createElement('div');
+    hint.className = 'status';
+    hint.textContent = 'Drag the name to move it; its net connection stays put.';
+    host.appendChild(hint);
+    return;
+  }
   if (ED.selection.size === 1) {
     const ref = Array.from(ED.selection)[0];
     const c = (ED.doc.components || []).find((x) => x.ref === ref);
@@ -1668,6 +1873,48 @@ function renderProps() {
       d.appendChild(html);
       host.appendChild(d);
     };
+    if (SHAPE_KINDS.has(c.kind) || c.kind === 'AARROW') {
+      const stroke = document.createElement('input');
+      stroke.type = 'color';
+      stroke.value = c.stroke || '#10141a';
+      stroke.addEventListener('change', () =>
+        docSet([{ op: 'note', ref: ref, field: 'stroke', value: stroke.value }]));
+      row('Border', stroke);
+      if (SHAPE_KINDS.has(c.kind)) {
+        const fillWrap = document.createElement('label');
+        fillWrap.className = 'refshow';
+        const filled = document.createElement('input');
+        filled.type = 'checkbox';
+        filled.checked = !!c.filled;
+        const fill = document.createElement('input');
+        fill.type = 'color';
+        fill.value = c.fill || '#ffffff';
+        fill.disabled = !filled.checked;
+        filled.addEventListener('change', () => {
+          fill.disabled = !filled.checked;
+          docSet([{ op: 'note', ref: ref, field: 'filled',
+                    value: filled.checked ? 'true' : 'false' }]);
+        });
+        fill.addEventListener('change', () =>
+          docSet([{ op: 'note', ref: ref, field: 'fill', value: fill.value }]));
+        fillWrap.appendChild(filled);
+        fillWrap.appendChild(document.createTextNode(' Fill '));
+        fillWrap.appendChild(fill);
+        const fillRow = document.createElement('div');
+        fillRow.className = 'prow';
+        const fl = document.createElement('span');
+        fl.textContent = 'Fill';
+        fillRow.appendChild(fl);
+        fillRow.appendChild(fillWrap);
+        host.appendChild(fillRow);
+      } else if (c.points && c.points.length) {
+        const info = document.createElement('div');
+        info.className = 'status';
+        info.textContent = c.points.length + ' segment point(s)';
+        host.appendChild(info);
+      }
+      return;
+    }
     // The value: the gain of an amplifier, the DC level of a source, the
     // resistance of a resistor -- the desktop names it the same way, and
     // edits it as a number plus an SI suffix.
