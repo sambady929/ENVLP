@@ -95,7 +95,7 @@ std::vector<Pt> pin_offsets(Kind k) {
     case Kind::ANNOT_SWITCH: return {{-20, 0}, {20, 0}};
     case Kind::ANNOT_SPDT: return {{-20, 0}, {20, -10}, {20, 10}};
     case Kind::ANNOT_TGATE: return {{-30, 0}, {30, 0}, {0, -30}, {0, 30}};
-    case Kind::ANNOT_COMPARATOR: return {{-40, 10}, {-40, -10}, {30, 0}};
+    case Kind::ANNOT_COMPARATOR: return {{-40, -10}, {-40, 10}, {30, 0}};
     case Kind::ANNOT_SUM:
     case Kind::ANNOT_MUL: return {{-20, 0}, {0, 20}, {20, 0}};
     case Kind::ANNOT_PIN: return {{0, 16}};
@@ -304,7 +304,7 @@ LocalBox body_local_box(Kind k) {
     case Kind::ANNOT_DAC: return {-42, -22, 52, 22};
     case Kind::ANNOT_SWITCH: return {-20, -12, 20, 12};
     case Kind::ANNOT_SPDT: return {-20, -14, 20, 14};
-    case Kind::ANNOT_TGATE: return {-26, -20, 26, 20};
+    case Kind::ANNOT_TGATE: return {-14, -15, 14, 15};
     case Kind::ANNOT_COMPARATOR: return {-32, -30, 32, 30};
     case Kind::ANNOT_SUM:
     case Kind::ANNOT_MUL: return {-22, -20, 22, 22};
@@ -322,6 +322,12 @@ LocalBox body_local_box(Kind k) {
 // The multi-segment arrow stores its own local polyline, so its grab box must
 // follow that run instead of the palette's default straight-arrow box.
 LocalBox component_body_local_box(const syms::Component& c) {
+    if (c.kind == Kind::ANNOT_CIRCLE || c.kind == Kind::ANNOT_RECT ||
+        c.kind == Kind::ANNOT_TRIANGLE || c.kind == Kind::ANNOT_DIAMOND) {
+        const double w = std::max(6.0, c.note_w);
+        const double h = std::max(6.0, c.note_h);
+        return {-w / 2.0, -h / 2.0, w / 2.0, h / 2.0};
+    }
     if (c.kind == Kind::ANNOT_ARROW && !c.note_pts.empty()) {
         LocalBox b{c.note_pts[0].first, c.note_pts[0].second,
                    c.note_pts[0].first, c.note_pts[0].second};

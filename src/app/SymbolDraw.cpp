@@ -645,30 +645,35 @@ void draw_annotation(Ctx& t, Kind k) {
         t.line(13, 10, 20, 10);
         break;
     case Kind::ANNOT_TGATE:
-        // A compact CMOS transmission-gate block: signal left/right, with
-        // complementary control leads above and below.
+        // Transmission gate drawn in the idiom of the Georgia Tech reference:
+        // a pair of opposed pass-device bodies with a diamond channel in the
+        // middle. Signal enters/exits left/right; the complementary gates exit
+        // top and bottom (the top gate carries the inversion bubble).
         t.w(kWire);
-        t.line(-30, 0, -26, 0);
-        t.line(30, 0, 26, 0);
-        t.line(0, -30, 0, -20);
-        t.line(0, 30, 0, 20);
+        t.line(-30, 0, -12, 0);
+        t.line(12, 0, 30, 0);
+        t.line(0, -30, 0, -15);
+        t.line(0, 14, 0, 30);
         t.w(kBody);
-        t.polyline({{-26, -20}, {26, -20}, {26, 20}, {-26, 20}}, true);
-        t.text("TG", 0, -2.0, true);
+        t.polyline({{-12, 14}, {-12, -14}, {0, -7}, {12, -14},
+                    {12, 14}, {0, 7}}, true);
+        t.polyline({{0, 7}, {12, 0}, {0, -7}, {-12, 0}}, true);
+        t.circle(0, -12, 3);
         break;
     case Kind::ANNOT_COMPARATOR: {
-        // A textbook comparator triangle with explicit + and - inputs and a
-        // small hysteresis step inside, following the analog-canvas symbol.
+        // A textbook comparator triangle with the non-inverting (+) input on
+        // top and the inverting (-) input on the bottom. The triangle points
+        // right, like the analog-canvas reference.
         t.w(kWire);
-        t.line(-40, 10, -30, 10);
         t.line(-40, -10, -30, -10);
+        t.line(-40, 10, -30, 10);
         t.line(26, 0, 30, 0);
         t.w(kBody);
         t.polyline({{-30, -30}, {-30, 30}, {26, 0}}, true);
-        // input marks
-        t.line(-24, 12, -18, 12);
-        t.line(-21, 9, -21, 15);
+        // input marks: + above, - below (screen coordinates are y-down)
         t.line(-24, -12, -18, -12);
+        t.line(-21, -15, -21, -9);
+        t.line(-24, 12, -18, 12);
         // hysteresis step
         t.w(kWire);
         t.polyline({{-16, -7}, {-10, -7}, {-10, 7}, {-4, 7}});

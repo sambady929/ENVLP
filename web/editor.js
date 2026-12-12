@@ -41,6 +41,7 @@ const ED = {
   wireHFirst: true,     // Space swaps the route: horizontal-first or vertical-first
   labelQueue: [],       // net names waiting to be placed (the N key)
   arrowDraft: null,     // multi-click polyline while placing a notation arrow
+  shapeDraft: null,     // drag-to-size shape while placing a shape
   pan: { x: 0, y: 0 },  // view offset in world units
   zoom: 1,
   mouse: { x: 0, y: 0 },
@@ -79,6 +80,7 @@ function resetWiringState() {
   ED.wirePts = [];
   ED.wireDrag = null;
   ED.arrowDraft = null;
+  ED.shapeDraft = null;
   ED.selLabel = -1;
 }
 
@@ -174,15 +176,17 @@ function draw() {
   ctx.scale(ED.zoom, ED.zoom);
 
   const doc = ED.doc || { components: [], wires: [], labels: [] };
+  drawComponents(ctx, doc, 'background');
   drawWires(ctx, doc);
-  drawComponents(ctx, doc);
+  drawComponents(ctx, doc, 'foreground');
   // Junction dots sit on top of pins, so a true three-way connection stays
   // a solid black dot even when it lands on a component terminal.
   drawJunctions(ctx, doc);
   drawLabels(ctx, doc);
   if (ED.wireFrom) drawWirePreview(ctx);
   if (ED.arrowDraft) drawArrowDraft(ctx);
-  if (ED.placing && !ED.arrowDraft) drawGhost(ctx);
+  if (ED.shapeDraft) drawShapeDraft(ctx);
+  if (ED.placing && !ED.arrowDraft && !ED.shapeDraft) drawGhost(ctx);
   if (ED.labelQueue.length) drawPendingLabel(ctx);
 
   ctx.restore();
@@ -374,8 +378,12 @@ function drawJunctions(ctx, doc) {
 function drawWires(ctx, doc) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  const selectedLabel = ED.selLabel >= 0
+    ? (doc.labels || [])[ED.selLabel] : null;
+  const netName = selectedLabel ? selectedLabel.name : '';
   for (const w of doc.wires || []) {
-    const sel = w.i === ED.selWire || ED.wireSel.has(w.i);
+    const sel = w.i === ED.selWire || ED.wireSel.has(w.i) ||
+      (!!netName && w.net === netName);
     ctx.strokeStyle = sel ? '#2f6fed' : '#10141a';
     ctx.lineWidth = sel ? 2.8 : 1.8;
     ctx.beginPath();
@@ -647,20 +655,23 @@ function drawArrowHead(ctx, x0, y0, x1, y1, size) {
 
 function drawShapeAnnotation(ctx, c, selected) {
   const ink = selected ? '#2f6fed' : (c.stroke || '#10141a');
+  const w = Math.max(6, Number(c.w) || 44);
+  const h = Math.max(6, Number(c.h) || 32);
+  ctx.globalAlpha = Math.max(0, Math.min(1, (c.opacity ?? 100) / 100));
   ctx.lineWidth = 1.8;
   ctx.strokeStyle = ink;
   ctx.fillStyle = c.fill || '#ffffff';
   ctx.beginPath();
   if (c.kind === 'ACIRC') {
-    ctx.arc(0, 0, 18, 0, 2 * Math.PI);
+    ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, 2 * Math.PI);
   } else if (c.kind === 'ARECT') {
-    ctx.rect(-22, -16, 44, 32);
+    ctx.rect(-w / 2, -h / 2, w, h);
   } else if (c.kind === 'ATRI') {
-    ctx.moveTo(-22, 18); ctx.lineTo(22, 18); ctx.lineTo(0, -20);
-    ctx.closePath();
+    ctx.moveTo(-w / 2, h / 2); ctx.lineTo(w / 2, h / 2);
+    ctx.lineTo(0, -h / 2); ctx.closePath();
   } else if (c.kind === 'ADIAM') {
-    ctx.moveTo(0, -22); ctx.lineTo(22, 0); ctx.lineTo(0, 22);
-    ctx.lineTo(-22, 0); ctx.closePath();
+    ctx.moveTo(0, -h / 2); ctx.lineTo(w / 2, 0); ctx.lineTo(0, h / 2);
+    ctx.lineTo(-w / 2, 0); ctx.closePath();
   }
   if (c.filled) ctx.fill();
   ctx.stroke();
@@ -670,6 +681,7 @@ function drawArrowAnnotation(ctx, c, selected) {
   const pts = c.points || [];
   if (pts.length < 2) return;
   const ink = selected ? '#2f6fed' : (c.stroke || '#10141a');
+  ctx.globalAlpha = Math.max(0, Math.min(1, (c.opacity ?? 100) / 100));
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineWidth = 1.8;
@@ -682,6 +694,26 @@ function drawArrowAnnotation(ctx, c, selected) {
   const n = pts.length;
   drawArrowHead(ctx, pts[n - 2][0], pts[n - 2][1], pts[n - 1][0],
                 pts[n - 1][1], 9);
+}
+
+function drawShapeDraft(ctx) {
+  const d = ED.shapeDraft;
+  if (!d) return;
+  const x0 = Math.min(d.x0, d.x1), y0 = Math.min(d.y0, d.y1);
+  const w = Math.max(1, Math.abs(d.x1 - d.x0));
+  const h = Math.max(1, Math.abs(d.y1 - d.y0));
+  ctx.save();
+  ctx.globalAlpha = 0.55;
+  ctx.strokeStyle = '#2f6fed';
+  ctx.setLineDash([5, 4]);
+  ctx.strokeRect(x0, y0, w, h);
+  ctx.setLineDash([]);
+  ctx.translate(x0 + w / 2, y0 + h / 2);
+  drawShapeAnnotation(ctx, {
+    kind: d.kind, w: w, h: h, stroke: '#2f6fed',
+    fill: '#ffffff', filled: false, opacity: 100,
+  }, false);
+  ctx.restore();
 }
 
 function drawArrowDraft(ctx) {
@@ -716,8 +748,11 @@ function drawArrowDraft(ctx) {
   ctx.restore();
 }
 
-function drawComponents(ctx, doc) {
+function drawComponents(ctx, doc, wantLayer) {
   for (const c of doc.components || []) {
+    const layer = SHAPE_KINDS.has(c.kind) && c.layer === 'background'
+      ? 'background' : 'foreground';
+    if (wantLayer && layer !== wantLayer) continue;
     const art = ED.art && ED.art[c.kind];
     const selected = ED.selection.has(c.ref);
     ctx.save();
@@ -911,6 +946,9 @@ function drawComponents(ctx, doc) {
         y = cy + (isAmp ? 7 : 1);
       }
       if (value) {
+        // drawComponentRef leaves the context left-aligned; restore the side
+        // chosen for this component before drawing the value/parasitics.
+        ctx.textAlign = align;
         ctx.fillStyle = '#3a4150';
         ctx.font = "12px 'Segoe UI', sans-serif";
         ctx.textBaseline = 'top';
@@ -918,6 +956,7 @@ function drawComponents(ctx, doc) {
         y += 14;
       }
       if (paras.length) {
+        ctx.textAlign = align;
         ctx.fillStyle = '#6b7284';
         ctx.font = "11px 'Segoe UI', sans-serif";
         ctx.textBaseline = 'top';
@@ -1074,6 +1113,14 @@ function bindCanvas() {
     }
     if (e.button !== 0) return;
 
+    if (ED.placing && SHAPE_KINDS.has(ED.placing)) {
+      const p = { x: snap(w.x), y: snap(w.y) };
+      ED.shapeDraft = { kind: ED.placing, x0: p.x, y0: p.y,
+                        x1: p.x, y1: p.y };
+      draw();
+      return;
+    }
+
     if (ED.placing === 'AARROW' || ED.arrowDraft) {
       const p = { x: snap(w.x), y: snap(w.y) };
       if (!ED.arrowDraft) {
@@ -1206,6 +1253,12 @@ function bindCanvas() {
       draw();
       return;
     }
+    if (ED.shapeDraft) {
+      ED.shapeDraft.x1 = ED.mouse.x;
+      ED.shapeDraft.y1 = ED.mouse.y;
+      draw();
+      return;
+    }
     if (!ED.drag) {
       // The ghost follows the cursor, and the wire preview follows it too.
       if (ED.wireFrom || ED.placing || ED.labelQueue.length) draw();
@@ -1275,6 +1328,10 @@ function bindCanvas() {
   });
 
   window.addEventListener('mouseup', () => {
+    if (ED.shapeDraft) {
+      finishShapeDraft();
+      return;
+    }
     if (ED.wireDrag) {
       // Releasing the mouse after a drag in the wire tool commits the wire.
       const drag = ED.wireDrag;
@@ -1351,6 +1408,7 @@ function bindKeys() {
       // Cancel whatever is in progress: the armed part, the wire being
       // drawn, the queued net names and the selection -- the desktop's Esc.
       ED.arrowDraft = null;
+      ED.shapeDraft = null;
       ED.placing = null;
       endWiring();
       ED.labelQueue = [];
@@ -1469,6 +1527,31 @@ function bindKeys() {
 }
 
 // Arm a part for placement (the palette does the same by click).
+function finishShapeDraft() {
+  const d = ED.shapeDraft;
+  ED.shapeDraft = null;
+  if (!d) return;
+  let w = Math.abs(d.x1 - d.x0);
+  let h = Math.abs(d.y1 - d.y0);
+  if (w < 6 && h < 6) {
+    // A plain click still places the familiar default-sized object.
+    const x = snap(d.x0), y = snap(d.y0);
+    const defW = (d.kind === 'ACIRC' || d.kind === 'ADIAM') ? 44 : 44;
+    const defH = (d.kind === 'ACIRC' || d.kind === 'ADIAM') ? 44 :
+                 (d.kind === 'ATRI' ? 38 : 32);
+    docSet([{ op: 'add', kind: d.kind, x: x, y: y,
+              w: defW, h: defH, opacity: 100, layer: 'foreground' }]);
+    draw();
+    return;
+  }
+  w = Math.max(6, w);
+  h = Math.max(6, h);
+  const cx = snap((d.x0 + d.x1) / 2), cy = snap((d.y0 + d.y1) / 2);
+  docSet([{ op: 'add', kind: d.kind, x: cx, y: cy,
+            w: w, h: h, opacity: 100, layer: 'foreground' }]);
+  draw();
+}
+
 function finishArrowDraft() {
   const draft = ED.arrowDraft;
   ED.arrowDraft = null;
@@ -1495,6 +1578,7 @@ function armPlacement(token) {
   // meets end to end), exactly like the desktop's tool switch.
   if (ED.tool === 'wire') endWiring();
   ED.arrowDraft = null;
+  ED.shapeDraft = null;
   ED.labelQueue = [];
   ED.placing = token;
   ED.placeRot = 0; ED.placeFlipH = false; ED.placeFlipV = false;
@@ -1907,11 +1991,46 @@ function renderProps() {
         fillRow.appendChild(fl);
         fillRow.appendChild(fillWrap);
         host.appendChild(fillRow);
+        const makeSize = (label, field, value) => {
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = '6';
+          input.max = '2000';
+          input.step = '1';
+          input.value = String(Math.round(value));
+          input.addEventListener('change', () => {
+            const v = Math.max(6, Math.min(2000, Number(input.value) || 6));
+            docSet([{ op: 'note', ref: ref, field: field, value: String(v) }]);
+          });
+          row(label, input);
+        };
+        makeSize('Width', 'w', c.w || 44);
+        makeSize('Height', 'h', c.h || 32);
       } else if (c.points && c.points.length) {
         const info = document.createElement('div');
         info.className = 'status';
         info.textContent = c.points.length + ' segment point(s)';
         host.appendChild(info);
+      }
+      const opacity = document.createElement('input');
+      opacity.type = 'number';
+      opacity.min = '0';
+      opacity.max = '100';
+      opacity.step = '1';
+      opacity.value = String(c.opacity ?? 100);
+      opacity.addEventListener('change', () => {
+        const v = Math.max(0, Math.min(100, Number(opacity.value) || 0));
+        docSet([{ op: 'note', ref: ref, field: 'opacity', value: String(v) }]);
+      });
+      row('Opacity', opacity);
+      if (SHAPE_KINDS.has(c.kind)) {
+        const layer = document.createElement('select');
+        layer.innerHTML = '<option value="foreground">Foreground</option>' +
+                          '<option value="background">Background</option>';
+        layer.value = c.layer === 'background' ? 'background' : 'foreground';
+        layer.addEventListener('change', () =>
+          docSet([{ op: 'note', ref: ref, field: 'layer', value: layer.value }]));
+        row('Layer', layer);
       }
       return;
     }

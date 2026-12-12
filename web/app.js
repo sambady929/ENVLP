@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '96';
+const BUILD = '97';
 
 const $ = (id) => document.getElementById(id);
 
@@ -688,6 +688,7 @@ function bindPanel() {
       // clears both in set_tool).
       ED.placing = null;
       ED.arrowDraft = null;
+      ED.shapeDraft = null;
       ED.labelQueue = [];
       ED.tool = b.dataset.tool;
       syncTools();
@@ -698,6 +699,8 @@ function bindPanel() {
   $('btn-undo').addEventListener('click', docUndo);
   $('btn-redo').addEventListener('click', docRedo);
   $('btn-open').addEventListener('click', () => $('file').click());
+  $('btn-examples').addEventListener('click', openExamplesDialog);
+  $('examples-close').addEventListener('click', () => $('examples').close());
   $('file').addEventListener('change', (e) => {
     const f = e.target.files[0];
     if (!f) return;
@@ -851,6 +854,36 @@ createEnvLp({ locateFile: (p) => (p.endsWith('.wasm') ? p + '?v=' + BUILD : p) }
   }).catch((e) => {
     setStatus('could not start the solver: ' + (e && e.message ? e.message : e), true);
   });
+
+// Load the shipping examples from the generated index. The page is static, so
+// the list is data, not a hard-coded menu.
+function openExamplesDialog() {
+  const dlg = $('examples');
+  const host = dlg.querySelector('.elist');
+  host.innerHTML = '<div class="status">loading examples…</div>';
+  if (!dlg.open) dlg.showModal();
+  const fallback = ['rc_lowpass.envlp', 'tia_loopgain.envlp',
+                    '3stage_cs.envlp', 'rc_bandpass.envlp',
+                    'cherry_hooper_peaking.envlp'];
+  fetch('examples/index.json')
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing index'))))
+    .catch(() => fallback)
+    .then((files) => {
+      host.innerHTML = '';
+      for (const file of files) {
+        const b = document.createElement('button');
+        b.className = 'citem';
+        b.textContent = file.replace(/\.(envlp|scx)$/i, '')
+                            .replace(/_/g, ' ');
+        b.title = 'Load examples/' + file;
+        b.addEventListener('click', () => {
+          openExample(file);
+          dlg.close();
+        });
+        host.appendChild(b);
+      }
+    });
+}
 
 function frameAll() {
   const cs = (ED.doc.components || []);

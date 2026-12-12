@@ -2387,6 +2387,13 @@ std::string Document::serialize() const {
             if (c.note_fill != "#ffffff")
                 o << " fill=\"" << xml_escape(c.note_fill) << "\"";
             if (c.note_filled) o << " filled=\"true\"";
+            if (c.note_w != 44.0 || c.note_h != 32.0)
+                o << " w=\"" << fmt_num(c.note_w) << "\" h=\""
+                  << fmt_num(c.note_h) << "\"";
+            if (c.note_opacity != 100)
+                o << " opacity=\"" << c.note_opacity << "\"";
+            if (c.note_layer != "foreground")
+                o << " layer=\"" << xml_escape(c.note_layer) << "\"";
             if (!c.note_pts.empty()) {
                 o << " points=\"";
                 for (size_t pi = 0; pi < c.note_pts.size(); ++pi) {
@@ -2764,6 +2771,10 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.note_stroke = x.attr("stroke", "#10141a");
             c.note_fill = x.attr("fill", "#ffffff");
             c.note_filled = parse_bool(x.attr("filled", "false"), false);
+            c.note_w = node_num(x, "w", 44.0);
+            c.note_h = node_num(x, "h", 32.0);
+            c.note_opacity = int(node_num(x, "opacity", 100.0));
+            c.note_layer = x.attr("layer", "foreground");
             {
                 const std::string raw = x.attr("points");
                 size_t start = 0;

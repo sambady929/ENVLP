@@ -313,12 +313,16 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         // the drain lead rides over it.
         double tx = bx1 + gap;
         double stack_y = by0 + gap;
+        bool left_labels = false;
         if (three_pin) {
             auto offs = pin_offsets(c.kind);
             if (offs.size() > 1) {
                 Pt g = transform_pt(offs[1], pl); // gate offset in world frame
                 // Gate on the right -> label on the left (and vice versa).
-                if (g.first > 0.0) tx = bx0 - gap - ref_ts.x;
+                if (g.first > 0.0) {
+                    tx = bx0 - gap - ref_ts.x;
+                    left_labels = true;
+                }
             }
         }
         if (c.show_ref)
@@ -329,7 +333,9 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
             val_font.SetStyle(wxFONTSTYLE_ITALIC);
             dc.SetFont(val_font);
             dc.SetTextForeground(kValInk);
-            dc.DrawText(val_text, wxPoint(int(tx), int(stack_y + lh)));
+            wxSize vs = dc.GetTextExtent(val_text);
+            const double vx = left_labels ? (bx0 - gap - vs.x) : tx;
+            dc.DrawText(val_text, wxPoint(int(vx), int(stack_y + lh)));
             dc.SetTextForeground(kRefInk);
         }
         marker_x = tx;

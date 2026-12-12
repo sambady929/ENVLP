@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -180,6 +181,75 @@ syms::Kind kind_of(const std::string& t, bool& found) {
     return k;
 }
 
+// When two electrical pins land on the same point, Cadence-style editing
+// treats that as a connection. The net resolver already merges coincident
+// points, but without a route the connection has no visible geometry and
+// cannot stretch when one of the parts is dragged. Add a zero-length,
+// pin-bound wire for each newly touching pair; sync_wire_endpoints() then
+// turns it into a normal orthogonal route as soon as a part moves.
+void auto_connect_refs(const std::vector<std::string>& focus) {
+    if (focus.empty()) return;
+    struct PinRef {
+        std::string ref;
+        int pin;
+        envlp::Pt pt;
+    };
+    std::vector<PinRef> pins;
+    for (const auto& c : g_doc.circuit.comps) {
+        if (syms::is_annotation(c.kind)) continue;
+        auto pl = g_doc.placements.find(c.ref);
+        if (pl == g_doc.placements.end()) continue;
+        const auto offs = envlp::electrical_pin_offsets(c.kind);
+        for (int i = 0; i < int(offs.size()); ++i) {
+            envlp::Pt w = envlp::pin_world(c, pl->second, i);
+            pins.push_back({c.ref, i, w});
+        }
+    }
+    auto wired = [&](const PinRef& a, const PinRef& b) {
+        for (const auto& w : g_doc.wires) {
+            if (w.a.kind != envlp::WireEnd::Kind::Pin ||
+                w.b.kind != envlp::WireEnd::Kind::Pin)
+                continue;
+            if ((w.a.ref == a.ref && w.a.pin == a.pin &&
+                 w.b.ref == b.ref && w.b.pin == b.pin) ||
+                (w.a.ref == b.ref && w.a.pin == b.pin &&
+                 w.b.ref == a.ref && w.b.pin == a.pin))
+                return true;
+        }
+        return false;
+    };
+    std::set<std::string> seen;
+    int created = 0;
+    constexpr double kTouch = 1.0; // only pins that actually coincide
+    for (const auto& focus_ref : focus) {
+        if (!seen.insert(focus_ref).second) continue;
+        for (const auto& a : pins) {
+            if (a.ref != focus_ref) continue;
+            for (const auto& b : pins) {
+                if (b.ref == a.ref) continue;
+                if (std::hypot(a.pt.first - b.pt.first,
+                               a.pt.second - b.pt.second) > kTouch)
+                    continue;
+                if (wired(a, b)) continue;
+                envlp::Wire w;
+                w.a.kind = envlp::WireEnd::Kind::Pin;
+                w.a.ref = a.ref;
+                w.a.pin = a.pin;
+                w.b.kind = envlp::WireEnd::Kind::Pin;
+                w.b.ref = b.ref;
+                w.b.pin = b.pin;
+                w.pts = {a.pt, b.pt};
+                g_doc.wires.push_back(w);
+                ++created;
+            }
+        }
+    }
+    if (created) {
+        g_doc.sync_wire_endpoints();
+        g_doc.dirty = true;
+    }
+}
+
 // --- geometry -------------------------------------------------------------
 //
 // Everything the renderer and the hit-tester need, in one object: components
@@ -229,6 +299,9 @@ std::string geometry() {
         js << ",\"stroke\":" << q(c.note_stroke);
         js << ",\"fill\":" << q(c.note_fill);
         js << ",\"filled\":" << (c.note_filled ? "true" : "false");
+        js << ",\"w\":" << num(c.note_w) << ",\"h\":" << num(c.note_h);
+        js << ",\"opacity\":" << c.note_opacity;
+        js << ",\"layer\":" << q(c.note_layer);
         js << ",\"points\":[";
         for (size_t pi = 0; pi < c.note_pts.size(); ++pi) {
             if (pi) js << ",";
@@ -415,8 +488,10 @@ const char* envlp_doc_palette() {
                          syms::Kind::CCCS, syms::Kind::CCVS,
                          syms::Kind::IS, syms::Kind::SBLK})
         emit(k, "part");
-    // Drawing/cosmetic notation: no pins, no netlist, no analysis.
-    for (syms::Kind k : {syms::Kind::ANNOT_PLUS, syms::Kind::ANNOT_MINUS,
+    // Drawing/cosmetic notation: no pins, no netlist, no analysis. Text and
+    // Pin are the two most-used annotation objects, so they lead the tab.
+    for (syms::Kind k : {syms::Kind::ANNOT_TEXT, syms::Kind::ANNOT_PIN,
+                         syms::Kind::ANNOT_PLUS, syms::Kind::ANNOT_MINUS,
                          syms::Kind::ANNOT_ARROW, syms::Kind::ANNOT_AND,
                          syms::Kind::ANNOT_OR, syms::Kind::ANNOT_NOT,
                          syms::Kind::ANNOT_NAND, syms::Kind::ANNOT_NOR,
@@ -427,8 +502,7 @@ const char* envlp_doc_palette() {
                          syms::Kind::ANNOT_DAC, syms::Kind::ANNOT_SUM,
                          syms::Kind::ANNOT_MUL, syms::Kind::ANNOT_CIRCLE,
                          syms::Kind::ANNOT_RECT, syms::Kind::ANNOT_TRIANGLE,
-                         syms::Kind::ANNOT_DIAMOND, syms::Kind::ANNOT_PIN,
-                         syms::Kind::ANNOT_TEXT, syms::Kind::ANNOT_DOT})
+                         syms::Kind::ANNOT_DIAMOND, syms::Kind::ANNOT_DOT})
         emit(k, "note");
     js << "]}";
     return dup(js.str());
@@ -472,6 +546,16 @@ const char* envlp_doc_set(const char* ops_json) {
             c.note_stroke = get(o, "stroke", "#10141a");
             c.note_fill = get(o, "fill", "#ffffff");
             c.note_filled = getb(o, "filled", false);
+            c.note_w = getn(o, "w", 0);
+            c.note_h = getn(o, "h", 0);
+            if (c.note_w <= 0) c.note_w = 44;
+            if (c.note_h <= 0)
+                c.note_h = (k == syms::Kind::ANNOT_CIRCLE ||
+                            k == syms::Kind::ANNOT_DIAMOND) ? 44 :
+                           (k == syms::Kind::ANNOT_TRIANGLE ? 38 : 32);
+            c.note_opacity = int(std::max(0.0, std::min(100.0,
+                                                    getn(o, "opacity", 100))));
+            c.note_layer = get(o, "layer", "foreground");
             {
                 const std::string raw = get(o, "points");
                 size_t start = 0;
@@ -504,6 +588,7 @@ const char* envlp_doc_set(const char* ops_json) {
                 it->second.flip_h = getb(o, "flip_h", false);
                 it->second.flip_v = getb(o, "flip_v", false);
             }
+            auto_connect_refs({ref});
         } else if (op == "remove") {
             g_doc.remove(get(o, "ref"));
         } else if (op == "move") {
@@ -513,6 +598,7 @@ const char* envlp_doc_set(const char* ops_json) {
                 it->second.y = std::round(getn(o, "y", it->second.y) / 10.0) * 10.0;
             }
             g_doc.sync_wire_endpoints();
+            auto_connect_refs({get(o, "ref")});
         } else if (op == "nudge") {
             // relative move, used while dragging a component
             auto it = g_doc.placements.find(get(o, "ref"));
@@ -523,6 +609,7 @@ const char* envlp_doc_set(const char* ops_json) {
                 it->second.y = std::round(it->second.y / 10.0) * 10.0;
             }
             g_doc.sync_wire_endpoints();
+            auto_connect_refs({get(o, "ref")});
         } else if (op == "rotate") {
             auto it = g_doc.placements.find(get(o, "ref"));
             if (it != g_doc.placements.end()) {
@@ -530,6 +617,7 @@ const char* envlp_doc_set(const char* ops_json) {
                 it->second.rot = ((it->second.rot + (d > 0 ? 90 : -90)) % 360 + 360) % 360;
             }
             g_doc.sync_wire_endpoints();
+            auto_connect_refs({get(o, "ref")});
         } else if (op == "flip") {
             auto it = g_doc.placements.find(get(o, "ref"));
             if (it != g_doc.placements.end()) {
@@ -537,6 +625,7 @@ const char* envlp_doc_set(const char* ops_json) {
                 else it->second.flip_h = !it->second.flip_h;
             }
             g_doc.sync_wire_endpoints();
+            auto_connect_refs({get(o, "ref")});
         } else if (op == "value") {
             syms::Component* c = nullptr;
             for (auto& cc : g_doc.circuit.comps)
@@ -805,6 +894,15 @@ const char* envlp_doc_set(const char* ops_json) {
                     c.note_fill = get(o, "value", "#ffffff");
                 } else if (field == "filled") {
                     c.note_filled = getb(o, "value", false);
+                } else if (field == "w") {
+                    c.note_w = std::max(6.0, getn(o, "value", c.note_w));
+                } else if (field == "h") {
+                    c.note_h = std::max(6.0, getn(o, "value", c.note_h));
+                } else if (field == "opacity") {
+                    c.note_opacity = int(std::max(0.0, std::min(
+                        100.0, getn(o, "value", c.note_opacity))));
+                } else if (field == "layer") {
+                    c.note_layer = get(o, "value", "foreground");
                 }
             }
             g_doc.dirty = true;
@@ -890,6 +988,7 @@ const char* envlp_doc_set(const char* ops_json) {
             // The new components are selected, so they can be moved at once.
             g_selected.clear();
             for (const auto& r : new_refs) g_selected.push_back(r);
+            auto_connect_refs(new_refs);
         } else if (op == "delete_wire") {
             g_doc.remove_wire(int(getn(o, "i", -1)));
         } else if (op == "label") {

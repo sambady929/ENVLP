@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<envlp version="2">
+  <netlist>
+    <tech dc-mode="0" vdd="5" vthn="0.6" vthp="0.6" is="1e-16" uncox="0.0002" upcox="0.0001" assume-saturation="true" include-clm="false"/>
+    <request input="V1" output="V(out)" f0="1000" f-start="1" f-stop="1000000000" sweep="0" points="10" prune="true" parallel="true" approx="true" pole-ref="0" component-threshold="10" pole-zero-threshold="1000" threshold-db="20" pole-zero-threshold-db="60" global="false" normalize="true"/>
+    <components>
+      <component id="M1" kind="NMOS" value="" size-db="0">
+        <pin name="D" net="n1"/>
+        <pin name="G" net="in"/>
+        <pin name="S" net="n2"/>
+        <parameter name="Cds" enabled="true" value="20p" db="0"/>
+        <parameter name="gm" enabled="true" value="1m" db="0"/>
+      </component>
+      <component id="R1" kind="R" value="1k" size-db="0">
+        <pin name="a" net="0"/>
+        <pin name="b" net="n2"/>
+      </component>
+      <component id="GND1" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+      <component id="R2" kind="R" value="1k" size-db="0">
+        <pin name="a" net="n1"/>
+        <pin name="b" net="VDD"/>
+      </component>
+      <component id="VDD1" kind="VDD" value="" size-db="0">
+        <pin name="VDD" net="VDD"/>
+        <source dc="0" ac="1"/>
+      </component>
+      <component id="V1" kind="V" value="" size-db="0">
+        <pin name="+" net="in"/>
+        <pin name="-" net="0"/>
+        <source dc="0" ac="1"/>
+      </component>
+      <component id="GND2" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+      <component id="M2" kind="NMOS" value="" size-db="0">
+        <pin name="D" net="n3"/>
+        <pin name="G" net="n1"/>
+        <pin name="S" net="0"/>
+        <parameter name="gm" enabled="true" value="10m" db="0"/>
+      </component>
+      <component id="R3" kind="R" value="10k" size-db="0">
+        <pin name="a" net="n3"/>
+        <pin name="b" net="VDD"/>
+      </component>
+      <component id="VDD2" kind="VDD" value="" size-db="0">
+        <pin name="VDD" net="VDD"/>
+        <source dc="0" ac="1"/>
+      </component>
+      <component id="GND3" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+      <component id="M3" kind="NMOS" value="" size-db="0">
+        <pin name="D" net="VDD"/>
+        <pin name="G" net="n3"/>
+        <pin name="S" net="out"/>
+        <parameter name="gm" enabled="true" value="10m" db="0"/>
+      </component>
+      <component id="VDD3" kind="VDD" value="" size-db="0">
+        <pin name="VDD" net="VDD"/>
+        <source dc="0" ac="1"/>
+      </component>
+      <component id="R4" kind="R" value="1k" size-db="0">
+        <pin name="a" net="0"/>
+        <pin name="b" net="out"/>
+      </component>
+      <component id="GND4" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+      <component id="R5" kind="R" value="1k" size-db="0">
+        <pin name="a" net="out"/>
+        <pin name="b" net="n2"/>
+      </component>
+    </components>
+    <analyses>
+      <analysis kind="AC (small-signal)" input="V1" output="V(out)" probe="" f-start="1" f-stop="1e+09" sweep="0" points="10" prune="true" parallel="true" enabled="true" approx="true" title="AC (small-signal)" port-p="" port-n="" component-threshold="10" pole-zero-threshold="1000" pole-ref="0"/>
+      <analysis kind="Input impedance" input="I1" output="V(out)" probe="" f-start="1" f-stop="1e+09" sweep="0" points="10" prune="true" parallel="true" enabled="true" approx="false" title="Input impedance" port-p="" port-n="" component-threshold="10" pole-zero-threshold="1000" pole-ref="0"/>
+      <analysis kind="Output impedance" input="V1" output="V(out)" probe="" f-start="1" f-stop="1e+09" sweep="0" points="10" prune="true" parallel="true" enabled="true" approx="true" title="Output impedance" port-p="" port-n="" component-threshold="10" pole-zero-threshold="1000" pole-ref="0"/>
+    </analyses>
+  </netlist>
+  <schematic>
+    <placements>
+      <placement ref="GND1" x="70" y="320" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="GND2" x="-30" y="250" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="GND3" x="190" y="170" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="GND4" x="300" y="310" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="M1" x="70" y="180" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="M2" x="190" y="130" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="M3" x="300" y="80" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="R1" x="70" y="280" rot="90" flip-h="false" flip-v="false"/>
+      <placement ref="R2" x="70" y="80" rot="90" flip-h="false" flip-v="false"/>
+      <placement ref="R3" x="190" y="50" rot="90" flip-h="false" flip-v="false"/>
+      <placement ref="R4" x="300" y="280" rot="90" flip-h="false" flip-v="false"/>
+      <placement ref="R5" x="210" y="230" rot="180" flip-h="false" flip-v="false"/>
+      <placement ref="V1" x="-30" y="220" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="VDD1" x="70" y="30" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="VDD2" x="190" y="20" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="VDD3" x="300" y="40" rot="0" flip-h="false" flip-v="false"/>
+    </placements>
+    <wires>
+      <wire id="w1" net="0">
+        <start ref="R1" pin="a"/>
+        <end ref="GND1" pin="GND"/>
+      </wire>
+      <wire id="w2" net="n2">
+        <start ref="M1" pin="S"/>
+        <end ref="R1" pin="b"/>
+      </wire>
+      <wire id="w3" net="n2">
+        <start x="70" y="230"/>
+        <end ref="R5" pin="b"/>
+        <point x="180" y="230"/>
+        <waypoint x="180" y="230"/>
+        <pin-point ref="R5" pin="b" x="180" y="230"/>
+      </wire>
+      <wire id="w4" net="n1">
+        <start ref="R2" pin="a"/>
+        <end ref="M1" pin="D"/>
+      </wire>
+      <wire id="w5" net="n1">
+        <start x="70" y="130"/>
+        <end ref="M2" pin="G"/>
+      </wire>
+      <wire id="w6" net="VDD">
+        <start ref="VDD1" pin="VDD"/>
+        <end ref="R2" pin="b"/>
+      </wire>
+      <wire id="w7" net="in">
+        <start ref="V1" pin="+"/>
+        <end ref="M1" pin="G"/>
+        <point x="-30" y="180"/>
+        <waypoint x="-30" y="180"/>
+      </wire>
+      <wire id="w8" net="n3">
+        <start ref="M3" pin="G"/>
+        <end ref="M2" pin="D"/>
+        <point x="190" y="80"/>
+        <waypoint x="190" y="80"/>
+        <pin-point ref="R3" pin="a" x="190" y="80"/>
+      </wire>
+      <wire id="w9" net="out">
+        <start ref="M3" pin="S"/>
+        <end ref="R4" pin="b"/>
+      </wire>
+      <wire id="w10" net="out">
+        <start x="300" y="230"/>
+        <end ref="R5" pin="a"/>
+        <point x="240" y="230"/>
+        <waypoint x="240" y="230"/>
+        <waypoint x="240" y="230"/>
+        <pin-point ref="R5" pin="a" x="240" y="230"/>
+        <pin-point ref="R5" pin="a" x="240" y="230"/>
+      </wire>
+    </wires>
+    <labels>
+      <label net="in" text="in" x="2.99999999989e-05" y="180" text-x="15.16003" text-y="169.25" font-size="9" rotation="0"/>
+      <label net="out" text="out" x="270" y="230" text-x="270" text-y="219.25" font-size="9" rotation="0"/>
+    </labels>
+  </schematic>
+</envlp>

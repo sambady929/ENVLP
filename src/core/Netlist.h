@@ -147,6 +147,10 @@ struct Component {
     std::string note_stroke = "#10141a";
     std::string note_fill = "#ffffff";
     bool note_filled = false;
+    double note_w = 44.0;       // drawing-object size (shape kinds)
+    double note_h = 32.0;
+    int note_opacity = 100;     // 0..100
+    std::string note_layer = "foreground"; // "foreground" or "background"
     bool show_ref = true;                 // draw the reference designator
     int ref_font_size = 16;               // reference designator size (px/pt)
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps
