@@ -495,15 +495,17 @@ function splitComponentRef(c) {
 
 function drawComponentRef(ctx, c, x, y, align, baseline) {
   const { prefix, suffix } = splitComponentRef(c);
+  const size = Math.max(6, Math.min(72, Number(c.ref_font_size) || 16));
+  const subSize = Math.max(6, size * 0.7);
+  const refFont = "italic bold " + size + "px 'Segoe UI', sans-serif";
+  const subFont = "italic bold " + subSize + "px 'Segoe UI', sans-serif";
   if (!prefix || !suffix) {
     ctx.textAlign = align;
     ctx.textBaseline = baseline;
-    ctx.font = "italic bold 12px 'Segoe UI', sans-serif";
+    ctx.font = refFont;
     ctx.fillText(prefix || suffix, x, y);
     return;
   }
-  const refFont = "italic bold 12px 'Segoe UI', sans-serif";
-  const subFont = "italic bold 8.5px 'Segoe UI', sans-serif";
   ctx.font = refFont;
   const pw = ctx.measureText(prefix).width;
   ctx.font = subFont;
@@ -517,7 +519,7 @@ function drawComponentRef(ctx, c, x, y, align, baseline) {
   ctx.font = refFont;
   ctx.fillText(prefix, start, y);
   ctx.font = subFont;
-  ctx.fillText(suffix, start + pw, y + 3);
+  ctx.fillText(suffix, start + pw, y + size * 0.22);
 }
 
 // A free-standing notation text. The content is per component, so it is not
@@ -1735,15 +1737,45 @@ function renderProps() {
       });
       wrap.appendChild(pre);
       wrap.appendChild(name);
-      row('Name', wrap);
 
+      // Name, its size and visibility on one flexible line; the row wraps
+      // naturally when the dock is made very narrow.
+      const refrow = document.createElement('div');
+      refrow.className = 'prow refrow';
+      const lab = document.createElement('span');
+      lab.textContent = 'Name';
+      refrow.appendChild(lab);
+      refrow.appendChild(wrap);
+
+      const refSize = document.createElement('input');
+      refSize.type = 'number';
+      refSize.className = 'refsize';
+      refSize.min = '6';
+      refSize.max = '72';
+      refSize.step = '1';
+      refSize.value = String(c.ref_font_size || 16);
+      refSize.title = 'Component name size';
+      refSize.addEventListener('change', () => {
+        let n = parseInt(refSize.value, 10);
+        if (!isFinite(n)) n = 16;
+        n = Math.max(6, Math.min(72, n));
+        refSize.value = String(n);
+        docSet([{ op: 'ref_font', ref: c.ref, value: n }]);
+      });
+      refrow.appendChild(refSize);
+
+      const showWrap = document.createElement('label');
+      showWrap.className = 'refshow';
       const visible = document.createElement('input');
       visible.type = 'checkbox';
       visible.checked = c.show_ref !== false;
       visible.addEventListener('change', () => {
         docSet([{ op: 'show_ref', ref: c.ref, on: visible.checked }]);
       });
-      row('Show name', visible);
+      showWrap.appendChild(visible);
+      showWrap.appendChild(document.createTextNode('Show'));
+      refrow.appendChild(showWrap);
+      host.appendChild(refrow);
     }
     if (c.kind === 'K') {
       // A coupling marker names the two inductors it ties together; it has

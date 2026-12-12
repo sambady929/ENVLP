@@ -219,6 +219,7 @@ std::string geometry() {
         js << ",\"value\":" << q(c.value_text);
         js << ",\"prefix\":" << q(syms::ref_prefix(c.kind));
         js << ",\"show_ref\":" << (c.show_ref ? "true" : "false");
+        js << ",\"ref_font_size\":" << c.ref_font_size;
         // Cosmetic text/port notes carry their content in `value` and their
         // presentation in these fields. They are ignored by the analysis.
         js << ",\"font_size\":" << c.note_font_size;
@@ -517,6 +518,14 @@ const char* envlp_doc_set(const char* ops_json) {
             for (auto& c : g_doc.circuit.comps) {
                 if (c.ref != ref) continue;
                 c.show_ref = getb(o, "on", true);
+            }
+            g_doc.dirty = true;
+        } else if (op == "ref_font") {
+            const std::string ref = get(o, "ref");
+            for (auto& c : g_doc.circuit.comps) {
+                if (c.ref != ref) continue;
+                long n = std::lround(getn(o, "value", c.ref_font_size));
+                c.ref_font_size = int(std::max(6L, std::min(72L, n)));
             }
             g_doc.dirty = true;
         } else if (op == "mirror") {

@@ -131,6 +131,7 @@ struct Component {
     bool note_italic = false;
     bool note_underline = false;
     bool show_ref = true;                 // draw the reference designator
+    int ref_font_size = 16;               // reference designator size (px/pt)
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps
     // Independent V/I sources carry a DC value and an AC value, used by the
     // large-signal DC analysis and the (superposition) AC analysis respectively.

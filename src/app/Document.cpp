@@ -2379,6 +2379,8 @@ std::string Document::serialize() const {
               << " underline=\"" << xml_bool(c.note_underline) << "\"";
         }
         if (!c.show_ref) o << " show-ref=\"false\"";
+        if (c.ref_font_size != 16)
+            o << " ref-font-size=\"" << c.ref_font_size << "\"";
         o << ">\n";
         auto pn = syms::pin_names(c.kind);
         for (size_t pi = 0; pi < pn.size(); ++pi)
@@ -2742,6 +2744,7 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.note_italic = parse_bool(x.attr("italic", "false"), false);
             c.note_underline = parse_bool(x.attr("underline", "false"), false);
             c.show_ref = parse_bool(x.attr("show-ref", "true"), true);
+            c.ref_font_size = int(node_num(x, "ref-font-size", 16.0));
             c.nodes.assign(syms::pin_count(kind), "");
             for (const auto& ch : x.children) {
                 if (ch.name == "pin") {

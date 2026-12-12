@@ -19,6 +19,9 @@ namespace {
 // original 1.6/2.4 so the artwork reads like an LT application-note figure.
 constexpr double kWire = 1.8;
 constexpr double kBody = 2.7;
+// The MOSFET gate/channel bars read a little heavier than the rest of the
+// body, the way the reference drawings do.
+constexpr double kGate = 3.8;
 
 struct Ctx {
     SymbolTarget* t;
@@ -311,21 +314,22 @@ void draw_body_ccvs_cccs(Ctx& t, Kind k) {
 void draw_mosfet(Ctx& t, Kind k) {
     const bool n = (k == Kind::NMOS);
     t.w(kWire);
-    t.line(-40, 0, -31.33, 0);
-    // drain and source taps off the ends of the channel bar, to the pins
-    t.polyline({{-20.67, -16}, {0, -16}, {0, -40}});
-    t.polyline({{-20.67, 16}, {0, 16}, {0, 40}});
-    // thick bars: gate bar and channel bar
-    t.w(kBody);
-    t.line(-31.33, -14, -31.33, 14);
-    t.line(-20.67, -16, -20.67, 16);
+    t.line(-40, 0, -28.5, 0);
+    // drain and source taps: closer to the centreline and closer to the gate
+    t.polyline({{-20.67, -13.5}, {0, -13.5}, {0, -40}});
+    t.polyline({{-20.67, 13.5}, {0, 13.5}, {0, 40}});
+    // The gate and channel bars are the two prominent vertical strokes; make
+    // them a little heavier and bring the gate bar in toward the channel.
+    t.w(kGate);
+    t.line(-28.5, -14, -28.5, 14);
+    t.line(-20.67, -15.5, -20.67, 15.5);
     // Source arrow on the source tap. The NMOS arrow points to the right
     // (toward the drain/source pins); the PMOS is drawn mirrored so its arrow
-    // points to the left.
+    // points to the left. A larger filled head reads like the reference art.
     if (n)
-        t.arrow(-19, 16, -4, 16, 8);    // NMOS: tip to the right
+        t.arrow(-17.5, 13.5, -1.5, 13.5, 12);   // NMOS: tip to the right
     else
-        t.arrow(-4, -16, -19, -16, 8);  // PMOS: tip to the left
+        t.arrow(-1.5, -13.5, -17.5, -13.5, 12); // PMOS: tip to the left
 }
 
 void draw_bjt(Ctx& t, Kind k) {

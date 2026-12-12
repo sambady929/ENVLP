@@ -183,7 +183,7 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         // A supply rail always reads just "VDD" above the glyph. Its voltage
         // is a DC-analysis setting, not a per-symbol value, so nothing is
         // drawn underneath.
-        double fs = 9.0;
+        double fs = std::max(6, std::min(72, c.ref_font_size));
         wxFont f = base;
         f.SetPointSize(int(fs));
         f.SetWeight(wxFONTWEIGHT_BOLD);
@@ -204,7 +204,7 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // a *vertical* component stacks the two to the right of the body. The
     // anchor distances come from symbol_bbox, which unions the drawn body, so
     // each kind uses its own size instead of one fixed offset.
-    double fs = 9.0;
+    double fs = std::max(6, std::min(72, c.ref_font_size));
 
     wxFont ref_font = base;
     ref_font.SetPointSize(int(fs));

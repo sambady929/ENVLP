@@ -173,6 +173,15 @@ kbd {
 .prow .refname { display: flex; gap: 4px; flex: 1 1 auto; min-width: 0; align-items: center; }
 .prow .refprefix { color: var(--dim); font: 11.5px var(--mono); flex: 0 0 auto; }
 .prow .refsuffix { flex: 1 1 auto; min-width: 0; }
+.prow.refrow { flex-wrap: wrap; gap: 4px 6px; }
+.prow.refrow > span:first-child { min-width: 54px; }
+.prow.refrow .refname { flex: 1 1 96px; }
+.prow.refrow .refsize { flex: 0 0 48px; }
+.prow.refrow .refshow {
+  display: flex; gap: 4px; align-items: center;
+  font-size: 11px; color: var(--dim);
+}
+.prow.refrow .refshow input { width: auto; flex: 0 0 auto; }
 /* a model parameter: a switch (for the parasitics), a value and its unit */
 .prow.param { gap: 4px; }
 .prow.param > span { min-width: 52px; font-size: 12px; color: var(--text); }
