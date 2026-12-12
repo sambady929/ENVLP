@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '97';
+const BUILD = '98';
 
 const $ = (id) => document.getElementById(id);
 
@@ -862,15 +862,15 @@ function openExamplesDialog() {
   const host = dlg.querySelector('.elist');
   host.innerHTML = '<div class="status">loading examples…</div>';
   if (!dlg.open) dlg.showModal();
-  const fallback = ['rc_lowpass.envlp', 'tia_loopgain.envlp',
-                    '3stage_cs.envlp', 'rc_bandpass.envlp',
-                    'cherry_hooper_peaking.envlp'];
+  // Only the examples supplied in envlp_examples are exposed in this menu.
+  const provided = ['3stage_cs.envlp', 'cherry_hooper_peaking.envlp',
+                    'rc_bandpass.envlp', 'tia_loopgain.envlp'];
   fetch('examples/index.json')
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing index'))))
-    .catch(() => fallback)
-    .then((files) => {
+    .catch(() => provided)
+    .then(() => {
       host.innerHTML = '';
-      for (const file of files) {
+      for (const file of provided) {
         const b = document.createElement('button');
         b.className = 'citem';
         b.textContent = file.replace(/\.(envlp|scx)$/i, '')
