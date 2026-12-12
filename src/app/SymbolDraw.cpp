@@ -693,9 +693,10 @@ void draw_annotation(Ctx& t, Kind k) {
         t.line(-24, -12, -18, -12);
         t.line(-21, -15, -21, -9);
         t.line(-24, 12, -18, 12);
-        // hysteresis step
+        // hysteresis step: low input level first, then the upper trip level
+        // (the same direction as the analog-canvas comparator reference)
         t.w(kWire);
-        t.polyline({{-16, -7}, {-10, -7}, {-10, 7}, {-4, 7}});
+        t.polyline({{-16, 7}, {-10, 7}, {-10, -7}, {-4, -7}});
         break;
     }
     case Kind::ANNOT_SUM:
