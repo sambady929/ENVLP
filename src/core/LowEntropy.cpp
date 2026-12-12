@@ -726,7 +726,7 @@ static bool factor_root_taus(const ex& poly, ParamTable& pt, const ex& s,
         if (!is_a<numeric>(v)) return false;
         c.push_back(GiNaC::ex_to<numeric>(v).to_double());
     }
-    if (!(std::fabs(c[0]) > 0.0)) return false;
+    if (c.empty() || !(std::fabs(c[0]) > 0.0)) return false;
     for (auto& v : c) v /= c[0];
     for (const auto& r : poly_roots(c)) {
         double re = r.real(), im = r.imag();
@@ -831,7 +831,7 @@ static bool reduce_far_roots(Factor& f, ParamTable& pt, const ex& s,
         if (!is_a<numeric>(v)) return false;
         c.push_back(GiNaC::ex_to<numeric>(v).to_double());
     }
-    if (!(std::fabs(c[0]) > 0.0)) return false;
+    if (c.empty() || !(std::fabs(c[0]) > 0.0)) return false;
     for (auto& v : c) v /= c[0];
     std::vector<std::complex<double>> roots = poly_roots(c);
 
@@ -982,7 +982,7 @@ ex factor_common_impl(const ex& e) {
         }
         terms.push_back(fs);
     }
-    if (terms.empty()) return e;
+    if (terms.empty() || terms.front().empty()) return e;
     // common factors: present in every term (compare structurally). Only
     // polynomial factors (non-negative powers) are extracted -- pulling out a
     // factor that lives in a denominator would turn the sum into a nested

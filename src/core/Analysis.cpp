@@ -497,12 +497,142 @@ struct RawTF {
     std::vector<TimeConstant> octc;
 };
 
+namespace {
+// Polynomial transfer function of one ideal s/1-s block.
+bool block_poly(const Component& c, bool reciprocal, const ex& s, ex& out) {
+    if (c.poly_coeffs.empty()) return false;
+    ex p = 0, sp = 1;
+    for (const auto& text : c.poly_coeffs) {
+        double v = 0.0;
+        if (!eng::parse_value(text, v) || !std::isfinite(v)) v = 0.0;
+        p += ex(v) * sp;
+        sp *= s;
+    }
+    if (reciprocal) {
+        if (p.is_zero()) return false;
+        p = (ex(1) / p).normal();
+    }
+    out = p;
+    return true;
+}
+
+// Fast, exact path for acyclic pure block diagrams (one voltage source,
+// ground, s/1-s blocks and symbolic sum/mult junctions). The full MNA solve
+// remains the fallback for feedback and mixed electrical circuits; this path
+// avoids the determinant explosion that made long s-block chains freeze.
+bool block_diagram_tf(const Circuit& c, const std::string& input_ref,
+                      const std::string& output, RawTF& t) {
+    const Component* src = nullptr;
+    int vcount = 0;
+    for (const auto& cc : c.comps) {
+        switch (cc.kind) {
+            case Kind::GND: break;
+            case Kind::V:
+                ++vcount;
+                src = &cc;
+                break;
+            case Kind::SBLK:
+            case Kind::IS:
+            case Kind::BSUM:
+            case Kind::BMUL:
+                break;
+            default:
+                return false;
+        }
+    }
+    if (vcount != 1 || !src || src->ref != input_ref) return false;
+    if (output.size() < 4 || output[0] != 'V' || output[1] != '(' ||
+        output.back() != ')')
+        return false;
+    const std::string out_node = output.substr(2, output.size() - 3);
+
+    ParamTable pt;
+    ex s = pt.get("s");
+    std::map<std::string, ex> node;
+    auto key = [](const std::string& n) {
+        return (n == "GND") ? std::string("0") : n;
+    };
+    auto set_node = [&](const std::string& raw, const ex& value) {
+        const std::string n = key(raw);
+        auto it = node.find(n);
+        if (it != node.end()) return it->second.is_equal(value);
+        node[n] = value;
+        return true;
+    };
+    node["0"] = ex(0);
+    for (const auto& cc : c.comps)
+        if (cc.kind == Kind::GND && !cc.nodes.empty() &&
+            !set_node(cc.nodes[0], ex(0)))
+            return false;
+    if (!src->nodes.empty() && !set_node(src->nodes[0], ex(1)))
+        return false;
+    if (src->nodes.size() > 1 && !set_node(src->nodes[1], ex(0)))
+        return false;
+
+    std::vector<const Component*> blocks;
+    std::set<std::string> s_outputs;
+    for (const auto& cc : c.comps) {
+        if (cc.kind == Kind::SBLK || cc.kind == Kind::IS ||
+            cc.kind == Kind::BSUM || cc.kind == Kind::BMUL)
+            blocks.push_back(&cc);
+        if ((cc.kind == Kind::SBLK || cc.kind == Kind::IS) &&
+            cc.nodes.size() > 1)
+            s_outputs.insert(key(cc.nodes[1]));
+    }
+    for (const Component* cc : blocks) {
+        if (cc->kind != Kind::BSUM && cc->kind != Kind::BMUL) continue;
+        if (cc->nodes.size() < 2 ||
+            !s_outputs.count(key(cc->nodes[0])) ||
+            !s_outputs.count(key(cc->nodes[1])))
+            return false; // let the MNA validation report the useful message
+    }
+    for (int pass = 0; pass < int(blocks.size()) + 1; ++pass) {
+        bool changed = false;
+        for (const Component* cc : blocks) {
+            if (cc->nodes.empty()) continue;
+            if (cc->kind == Kind::SBLK || cc->kind == Kind::IS) {
+                if (cc->nodes.size() < 2) continue;
+                auto in = node.find(key(cc->nodes[0]));
+                if (in == node.end()) continue;
+                ex h;
+                if (!block_poly(*cc, cc->kind == Kind::IS, s, h))
+                    return false;
+                if (!set_node(cc->nodes[1], (h * in->second).normal()))
+                    return false;
+                changed = true;
+            } else {
+                if (cc->nodes.size() < 3) continue;
+                auto a = node.find(key(cc->nodes[0]));
+                auto b = node.find(key(cc->nodes[1]));
+                if (a == node.end() || b == node.end()) continue;
+                ex y = cc->kind == Kind::BSUM
+                           ? (a->second + (cc->sum_subtract_b ? -1 : 1) *
+                                              b->second).normal()
+                           : (a->second * b->second).normal();
+                if (!set_node(cc->nodes[2], y)) return false;
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    auto oit = node.find(key(out_node));
+    if (oit == node.end()) return false;
+    t.num = oit->second.numer().expand();
+    t.den = oit->second.denom().expand();
+    if (t.den.is_zero()) return false;
+    t.params = std::move(pt);
+    t.out_desc = output;
+    return true;
+}
+} // namespace
+
 
 RawTF raw_tf(const Circuit& c, const std::string& input_ref,
              const std::string& output,
              const std::set<std::string>& used_nodes = {},
              bool allow_eet = true) {
     RawTF t;
+    if (block_diagram_tf(c, input_ref, output, t)) return t;
     // Build a factored expression with EET first, and verify it against the
     // exact MNA solve. MNA remains the verifier and the fallback for
     // unsupported topologies; it is not the preferred producer of the result.
@@ -2443,6 +2573,21 @@ CardResult analyze_zout(const Circuit& c, const AnalysisSpec& s) {
     // loop: going through the return-ratio detector only tries (and rejects)
     // amplifier references. Solve it directly and prune once.
     RawTF t = raw_tf(cs, "__ITEST__", s2.output);
+    // An ideal voltage source (or a chain of ideal blocks driving the output)
+    // presents a zero driving-point impedance. There is no denominator to
+    // normalize in that case, so make_transfer's normalization would divide by
+    // zero; report the physical zero directly.
+    if (t.num.expand().is_zero()) {
+        CardResult cr;
+        cr.kind = AnalysisKind::OutputImpedance;
+        cr.title = "Output impedance at " + node;
+        cr.text = "Zout = 0";
+        cr.summary = cr.text;
+        cr.latex = "Z_{out}(s) = 0";
+        cr.report = "Output impedance at " + node +
+                    "\n----------------------------------------\n  Zout(s) = 0\n";
+        return cr;
+    }
     CardResult cr = make_transfer(t, s2, "Output impedance");
     cr.kind = AnalysisKind::OutputImpedance;
     cr.title = "Output impedance at " + node;

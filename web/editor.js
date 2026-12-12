@@ -2422,7 +2422,9 @@ function renderProps() {
     }
 
     // copies: only real electrical components can be copied/ratioed.
-    if (!c.note) {
+    const noCopies = ['NULLOR', 'E', 'G', 'CCCS', 'CCVS',
+                      'IS', 'SBLK', 'BSUM', 'BMUL'].includes(c.kind);
+    if (!c.note && !noCopies) {
       const units = (ED.doc.components || []).filter((o) => o.ref !== ref && o.kind === c.kind);
       const sel = document.createElement('select');
       sel.innerHTML = '<option value="">(none)</option>' +
