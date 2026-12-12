@@ -151,6 +151,7 @@ struct Component {
     double note_h = 32.0;
     int note_opacity = 100;     // 0..100
     std::string note_layer = "foreground"; // "foreground" or "background"
+    int note_order = 0;         // within the layer; larger is nearer the viewer
     bool show_ref = true;                 // draw the reference designator
     int ref_font_size = 16;               // reference designator size (px/pt)
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps

@@ -42,6 +42,7 @@ const ED = {
   labelQueue: [],       // net names waiting to be placed (the N key)
   arrowDraft: null,     // multi-click polyline while placing a notation arrow
   shapeDraft: null,     // drag-to-size shape while placing a shape
+  shapeResize: null,    // dragging a selected shape's resize handle
   pan: { x: 0, y: 0 },  // view offset in world units
   zoom: 1,
   mouse: { x: 0, y: 0 },
@@ -81,6 +82,7 @@ function resetWiringState() {
   ED.wireDrag = null;
   ED.arrowDraft = null;
   ED.shapeDraft = null;
+  ED.shapeResize = null;
   ED.selLabel = -1;
 }
 
@@ -178,11 +180,13 @@ function draw() {
   const doc = ED.doc || { components: [], wires: [], labels: [] };
   drawComponents(ctx, doc, 'background');
   drawWires(ctx, doc);
-  drawComponents(ctx, doc, 'foreground');
+  drawComponents(ctx, doc, 'circuit');
   // Junction dots sit on top of pins, so a true three-way connection stays
   // a solid black dot even when it lands on a component terminal.
   drawJunctions(ctx, doc);
+  drawComponents(ctx, doc, 'foreground');
   drawLabels(ctx, doc);
+  drawShapeHandles(ctx);
   if (ED.wireFrom) drawWirePreview(ctx);
   if (ED.arrowDraft) drawArrowDraft(ctx);
   if (ED.shapeDraft) drawShapeDraft(ctx);
@@ -657,7 +661,8 @@ function drawShapeAnnotation(ctx, c, selected) {
   const ink = selected ? '#2f6fed' : (c.stroke || '#10141a');
   const w = Math.max(6, Number(c.w) || 44);
   const h = Math.max(6, Number(c.h) || 32);
-  ctx.globalAlpha = Math.max(0, Math.min(1, (c.opacity ?? 100) / 100));
+  const alpha = Math.max(0, Math.min(1, (c.opacity ?? 100) / 100));
+  ctx.globalAlpha = 1;
   ctx.lineWidth = 1.8;
   ctx.strokeStyle = ink;
   ctx.fillStyle = c.fill || '#ffffff';
@@ -673,8 +678,75 @@ function drawShapeAnnotation(ctx, c, selected) {
     ctx.moveTo(0, -h / 2); ctx.lineTo(w / 2, 0); ctx.lineTo(0, h / 2);
     ctx.lineTo(-w / 2, 0); ctx.closePath();
   }
-  if (c.filled) ctx.fill();
+  if (c.filled) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fill();
+    ctx.restore();
+  }
+  // The border stays fully opaque so a translucent fill does not wash it out.
+  ctx.globalAlpha = 1;
   ctx.stroke();
+}
+
+function selectedShape() {
+  if (ED.selection.size !== 1) return null;
+  const ref = Array.from(ED.selection)[0];
+  const c = (ED.doc.components || []).find((x) => x.ref === ref);
+  return c && SHAPE_KINDS.has(c.kind) ? c : null;
+}
+
+function shapeHandlePositions(c) {
+  const b = c.bbox || [c.x - (c.w || 44) / 2, c.y - (c.h || 32) / 2,
+                       c.x + (c.w || 44) / 2, c.y + (c.h || 32) / 2];
+  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  return {
+    nw: [b[0], b[1]], n: [cx, b[1]], ne: [b[2], b[1]],
+    e: [b[2], cy], se: [b[2], b[3]], s: [cx, b[3]],
+    sw: [b[0], b[3]], w: [b[0], cy],
+  };
+}
+
+function drawShapeHandles(ctx) {
+  if (ED.tool !== 'select' || ED.placing) return;
+  const c = selectedShape();
+  if (!c) return;
+  const h = shapeHandlePositions(c);
+  const size = 6 / ED.zoom;
+  ctx.save();
+  ctx.strokeStyle = '#2f6fed';
+  ctx.fillStyle = '#ffffff';
+  ctx.lineWidth = 1 / ED.zoom;
+  ctx.setLineDash([4 / ED.zoom, 3 / ED.zoom]);
+  ctx.strokeRect(c.bbox[0], c.bbox[1], c.bbox[2] - c.bbox[0],
+                 c.bbox[3] - c.bbox[1]);
+  ctx.setLineDash([]);
+  for (const p of Object.values(h)) {
+    ctx.fillRect(p[0] - size / 2, p[1] - size / 2, size, size);
+    ctx.strokeRect(p[0] - size / 2, p[1] - size / 2, size, size);
+  }
+  ctx.restore();
+}
+
+function hitShapeHandle(w, c) {
+  const pts = shapeHandlePositions(c);
+  const tol = 9 / ED.zoom;
+  for (const [name, p] of Object.entries(pts))
+    if (Math.hypot(w.x - p[0], w.y - p[1]) <= tol) return name;
+  return null;
+}
+
+function resizeShapeGeometry(st, p) {
+  let l = st.x0 - st.w0 / 2, r = st.x0 + st.w0 / 2;
+  let t = st.y0 - st.h0 / 2, b = st.y0 + st.h0 / 2;
+  if (st.handle.includes('w')) l = Math.min(p.x, r - 6);
+  if (st.handle.includes('e')) r = Math.max(p.x, l + 6);
+  if (st.handle.includes('n')) t = Math.min(p.y, b - 6);
+  if (st.handle.includes('s')) b = Math.max(p.y, t + 6);
+  return {
+    x: (l + r) / 2, y: (t + b) / 2,
+    w: Math.max(6, r - l), h: Math.max(6, b - t),
+  };
 }
 
 function drawArrowAnnotation(ctx, c, selected) {
@@ -749,10 +821,15 @@ function drawArrowDraft(ctx) {
 }
 
 function drawComponents(ctx, doc, wantLayer) {
-  for (const c of doc.components || []) {
-    const layer = SHAPE_KINDS.has(c.kind) && c.layer === 'background'
-      ? 'background' : 'foreground';
-    if (wantLayer && layer !== wantLayer) continue;
+  const list = (doc.components || []).filter((c) => {
+    if (SHAPE_KINDS.has(c.kind))
+      return (c.layer === 'background' ? 'background' : 'foreground') === wantLayer;
+    return wantLayer === 'circuit';
+  });
+  if (wantLayer !== 'circuit') {
+    list.sort((a, b) => (a.order || 0) - (b.order || 0));
+  }
+  for (const c of list) {
     const art = ED.art && ED.art[c.kind];
     const selected = ED.selection.has(c.ref);
     ctx.save();
@@ -1052,12 +1129,25 @@ function drawHud(ctx, W, H) {
 
 /* --------------------------------------------------------- hit-testing --- */
 function hitComponent(w) {
-  for (let i = (ED.doc.components || []).length - 1; i >= 0; --i) {
-    const c = ED.doc.components[i];
+  const comps = ED.doc.components || [];
+  const inside = (c) => {
     const b = c.bbox;
-    if (w.x >= b[0] - 3 && w.x <= b[2] + 3 && w.y >= b[1] - 3 && w.y <= b[3] + 3)
-      return c;
-  }
+    return w.x >= b[0] - 3 && w.x <= b[2] + 3 &&
+           w.y >= b[1] - 3 && w.y <= b[3] + 3;
+  };
+  // The circuit (and its notation) is one middle layer. Foreground shapes sit
+  // above it, background shapes below it; within each shape stack the highest
+  // order is the one nearest the viewer.
+  const fg = comps.filter((c) => SHAPE_KINDS.has(c.kind) &&
+                                c.layer !== 'background')
+    .sort((a, b) => (b.order || 0) - (a.order || 0));
+  for (const c of fg) if (inside(c)) return c;
+  for (let i = comps.length - 1; i >= 0; --i)
+    if (!SHAPE_KINDS.has(comps[i].kind) && inside(comps[i])) return comps[i];
+  const bg = comps.filter((c) => SHAPE_KINDS.has(c.kind) &&
+                                c.layer === 'background')
+    .sort((a, b) => (b.order || 0) - (a.order || 0));
+  for (const c of bg) if (inside(c)) return c;
   return null;
 }
 function hitPin(w) {
@@ -1182,6 +1272,20 @@ function bindCanvas() {
     }
     ED.selLabel = -1;
 
+    // Resize handles belong to the selected shape and sit above everything else.
+    const sh = selectedShape();
+    if (sh) {
+      const handle = hitShapeHandle(w, sh);
+      if (handle) {
+        ED.shapeResize = {
+          ref: sh.ref, handle: handle,
+          x0: sh.x, y0: sh.y, w0: sh.w || 44, h0: sh.h || 32,
+        };
+        docSet([{ op: 'begin' }]);
+        return;
+      }
+    }
+
     // select / start a move
     const comp = hitComponent(w);
     if (comp) {
@@ -1251,6 +1355,12 @@ function bindCanvas() {
       if (Math.hypot(ED.mouse.x - ED.wireDrag.sx, ED.mouse.y - ED.wireDrag.sy) > 4)
         ED.wireDrag.moved = true;
       draw();
+      return;
+    }
+    if (ED.shapeResize) {
+      const g = resizeShapeGeometry(ED.shapeResize, ED.mouse);
+      docSet([{ op: 'shape_geom', ref: ED.shapeResize.ref,
+                x: g.x, y: g.y, w: g.w, h: g.h }]);
       return;
     }
     if (ED.shapeDraft) {
@@ -1328,6 +1438,12 @@ function bindCanvas() {
   });
 
   window.addEventListener('mouseup', () => {
+    if (ED.shapeResize) {
+      ED.shapeResize = null;
+      docSet([{ op: 'end' }]);
+      afterChange();
+      return;
+    }
     if (ED.shapeDraft) {
       finishShapeDraft();
       return;
@@ -1409,6 +1525,7 @@ function bindKeys() {
       // drawn, the queued net names and the selection -- the desktop's Esc.
       ED.arrowDraft = null;
       ED.shapeDraft = null;
+      ED.shapeResize = null;
       ED.placing = null;
       endWiring();
       ED.labelQueue = [];
@@ -1579,6 +1696,7 @@ function armPlacement(token) {
   if (ED.tool === 'wire') endWiring();
   ED.arrowDraft = null;
   ED.shapeDraft = null;
+  ED.shapeResize = null;
   ED.labelQueue = [];
   ED.placing = token;
   ED.placeRot = 0; ED.placeFlipH = false; ED.placeFlipV = false;
@@ -2025,12 +2143,28 @@ function renderProps() {
       row('Opacity', opacity);
       if (SHAPE_KINDS.has(c.kind)) {
         const layer = document.createElement('select');
-        layer.innerHTML = '<option value="foreground">Foreground</option>' +
-                          '<option value="background">Background</option>';
+        layer.innerHTML =
+          '<option value="foreground">In front of circuit</option>' +
+          '<option value="background">Behind circuit</option>';
         layer.value = c.layer === 'background' ? 'background' : 'foreground';
         layer.addEventListener('change', () =>
           docSet([{ op: 'note', ref: ref, field: 'layer', value: layer.value }]));
         row('Layer', layer);
+        const order = document.createElement('span');
+        order.className = 'refshow';
+        const up = document.createElement('button');
+        up.textContent = 'Move up';
+        up.title = 'Move this shape one step toward the viewer';
+        up.addEventListener('click', () =>
+          docSet([{ op: 'shape_order', ref: ref, dir: 1 }]));
+        const down = document.createElement('button');
+        down.textContent = 'Move down';
+        down.title = 'Move this shape one step away from the viewer';
+        down.addEventListener('click', () =>
+          docSet([{ op: 'shape_order', ref: ref, dir: -1 }]));
+        order.appendChild(up);
+        order.appendChild(down);
+        row('Order', order);
       }
       return;
     }

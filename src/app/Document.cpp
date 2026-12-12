@@ -2394,6 +2394,8 @@ std::string Document::serialize() const {
                 o << " opacity=\"" << c.note_opacity << "\"";
             if (c.note_layer != "foreground")
                 o << " layer=\"" << xml_escape(c.note_layer) << "\"";
+            if (c.note_order != 0)
+                o << " order=\"" << c.note_order << "\"";
             if (!c.note_pts.empty()) {
                 o << " points=\"";
                 for (size_t pi = 0; pi < c.note_pts.size(); ++pi) {
@@ -2775,6 +2777,7 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.note_h = node_num(x, "h", 32.0);
             c.note_opacity = int(node_num(x, "opacity", 100.0));
             c.note_layer = x.attr("layer", "foreground");
+            c.note_order = int(node_num(x, "order", 0.0));
             {
                 const std::string raw = x.attr("points");
                 size_t start = 0;

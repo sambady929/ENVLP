@@ -12,6 +12,7 @@
 #include "core/Analysis.h"
 #include "core/Netlist.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -250,6 +251,75 @@ void auto_connect_refs(const std::vector<std::string>& focus) {
     }
 }
 
+bool is_shape_kind(syms::Kind k) {
+    return k == syms::Kind::ANNOT_CIRCLE || k == syms::Kind::ANNOT_RECT ||
+           k == syms::Kind::ANNOT_TRIANGLE || k == syms::Kind::ANNOT_DIAMOND;
+}
+
+std::vector<std::pair<syms::Component*, size_t>> shape_layer_stack(
+    const std::string& layer) {
+    std::vector<std::pair<syms::Component*, size_t>> out;
+    for (size_t i = 0; i < g_doc.circuit.comps.size(); ++i) {
+        syms::Component& c = g_doc.circuit.comps[i];
+        if (!is_shape_kind(c.kind)) continue;
+        if ((c.note_layer == "background" ? "background" : "foreground") != layer)
+            continue;
+        out.push_back({&c, i});
+    }
+    std::stable_sort(out.begin(), out.end(),
+                     [](const auto& a, const auto& b) {
+                         if (a.first->note_order != b.first->note_order)
+                             return a.first->note_order < b.first->note_order;
+                         return a.second < b.second;
+                     });
+    return out;
+}
+
+void normalize_shape_layer(const std::string& layer) {
+    auto stack = shape_layer_stack(layer);
+    for (size_t i = 0; i < stack.size(); ++i)
+        stack[i].first->note_order = int(i);
+}
+
+int next_shape_order(const std::string& layer) {
+    auto stack = shape_layer_stack(layer);
+    return stack.empty() ? 0 : stack.back().first->note_order + 1;
+}
+
+void place_shape_on_layer(syms::Component& c, const std::string& layer) {
+    c.note_layer = layer == "background" ? "background" : "foreground";
+    auto stack = shape_layer_stack(c.note_layer);
+    if (c.note_layer == "foreground") {
+        // Coming from behind the circuit enters just in front of it; Move up
+        // then walks the object through the existing foreground stack.
+        c.note_order = stack.empty() ? 0 : stack.front().first->note_order - 1;
+    } else {
+        // Entering the background from the foreground lands closest to the
+        // circuit; Move down walks it farther away.
+        c.note_order = stack.empty() ? 0 : stack.back().first->note_order + 1;
+    }
+    normalize_shape_layer(c.note_layer);
+}
+
+void move_shape_order(const std::string& ref, int dir) {
+    syms::Component* c = nullptr;
+    for (auto& cc : g_doc.circuit.comps)
+        if (cc.ref == ref) { c = &cc; break; }
+    if (!c || !is_shape_kind(c->kind)) return;
+    const std::string layer =
+        c->note_layer == "background" ? "background" : "foreground";
+    normalize_shape_layer(layer);
+    auto stack = shape_layer_stack(layer);
+    int at = -1;
+    for (int i = 0; i < int(stack.size()); ++i)
+        if (stack[i].first == c) { at = i; break; }
+    int to = at + (dir > 0 ? 1 : -1);
+    if (at < 0 || to < 0 || to >= int(stack.size())) return;
+    std::swap(stack[at].first->note_order, stack[to].first->note_order);
+    normalize_shape_layer(layer);
+    g_doc.dirty = true;
+}
+
 // --- geometry -------------------------------------------------------------
 //
 // Everything the renderer and the hit-tester need, in one object: components
@@ -302,6 +372,7 @@ std::string geometry() {
         js << ",\"w\":" << num(c.note_w) << ",\"h\":" << num(c.note_h);
         js << ",\"opacity\":" << c.note_opacity;
         js << ",\"layer\":" << q(c.note_layer);
+        js << ",\"order\":" << c.note_order;
         js << ",\"points\":[";
         for (size_t pi = 0; pi < c.note_pts.size(); ++pi) {
             if (pi) js << ",";
@@ -556,6 +627,9 @@ const char* envlp_doc_set(const char* ops_json) {
             c.note_opacity = int(std::max(0.0, std::min(100.0,
                                                     getn(o, "opacity", 100))));
             c.note_layer = get(o, "layer", "foreground");
+            if (is_shape_kind(k))
+                c.note_order = next_shape_order(
+                    c.note_layer == "background" ? "background" : "foreground");
             {
                 const std::string raw = get(o, "points");
                 size_t start = 0;
@@ -902,10 +976,35 @@ const char* envlp_doc_set(const char* ops_json) {
                     c.note_opacity = int(std::max(0.0, std::min(
                         100.0, getn(o, "value", c.note_opacity))));
                 } else if (field == "layer") {
-                    c.note_layer = get(o, "value", "foreground");
+                    const std::string layer = get(o, "value", "foreground");
+                    if (is_shape_kind(c.kind)) {
+                        if ((c.note_layer == "background" ? "background" :
+                             "foreground") != layer)
+                            place_shape_on_layer(c, layer);
+                    } else {
+                        c.note_layer = layer;
+                    }
                 }
             }
             g_doc.dirty = true;
+        } else if (op == "shape_geom") {
+            // Resize handles move the centre and the two half-extents together.
+            const std::string ref = get(o, "ref");
+            syms::Component* c = nullptr;
+            for (auto& cc : g_doc.circuit.comps)
+                if (cc.ref == ref) { c = &cc; break; }
+            if (c && is_shape_kind(c->kind)) {
+                auto it = g_doc.placements.find(ref);
+                if (it != g_doc.placements.end()) {
+                    it->second.x = getn(o, "x", it->second.x);
+                    it->second.y = getn(o, "y", it->second.y);
+                }
+                c->note_w = std::max(6.0, getn(o, "w", c->note_w));
+                c->note_h = std::max(6.0, getn(o, "h", c->note_h));
+                g_doc.dirty = true;
+            }
+        } else if (op == "shape_order") {
+            move_shape_order(get(o, "ref"), int(getn(o, "dir", 1)));
         } else if (op == "copy") {
             // Copy the selected components (and the wires that connect only
             // them) into the clipboard.
