@@ -457,12 +457,31 @@ void draw_gm(Ctx& t) {
 }
 
 void draw_ratio(Ctx& t, const std::string& mark) {
+    // Same box footprint and label placement as the VCVS block; the signal
+    // enters at the left and leaves at the right.
     t.w(kWire);
-    t.line(-30, 0, -22, 0);
-    t.line(22, 0, 30, 0);
+    t.line(-40, 0, -26, 0);
+    t.line(26, 0, 40, 0);
     t.w(kBody);
-    t.polyline({{-22, -22}, {22, -22}, {22, 22}, {-22, 22}}, true);
+    t.polyline({{-26, -20}, {26, -20}, {26, 20}, {-26, 20}}, true);
     t.text(mark, 0, -4.0, true);
+}
+
+void draw_block_math(Ctx& t, Kind k) {
+    t.w(kWire);
+    t.line(-30, 0, -16, 0);
+    t.line(16, 0, 30, 0);
+    t.line(0, 16, 0, 20);
+    t.w(kBody);
+    t.circle(0, 0, 16);
+    t.w(kWire);
+    if (k == Kind::BSUM) {
+        t.line(-6, 0, 6, 0);
+        t.line(0, -6, 0, 6);
+    } else {
+        t.line(-4.243, -4.243, 4.243, 4.243);
+        t.line(-4.243, 4.243, 4.243, -4.243);
+    }
 }
 
 // standalone mutual-coupling marker: a literal letter K
@@ -767,6 +786,8 @@ void draw_body(Ctx& t, Kind k) {
     case Kind::GM: draw_gm(t); break;
     case Kind::IS: draw_ratio(t, "1/s"); break;
     case Kind::SBLK: draw_ratio(t, "s"); break;
+    case Kind::BSUM: draw_block_math(t, Kind::BSUM); break;
+    case Kind::BMUL: draw_block_math(t, Kind::BMUL); break;
     case Kind::T: draw_transformer(t); break;
     case Kind::K: draw_coupling(t); break;
     default: break; // annotations are handled above

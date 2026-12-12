@@ -25,6 +25,10 @@ std::vector<Pt> pin_offsets(Kind k) {
         return {{-30, 0}, {30, 0}}; // A , K
     case Kind::IS:
     case Kind::SBLK:
+        return {{-40, 0}, {40, 0}}; // in , out
+    case Kind::BSUM:
+    case Kind::BMUL:
+        return {{-30, 0}, {0, 20}, {30, 0}}; // A , B , Y
     case Kind::AMP:
     case Kind::GM:
         return {{-30, 0}, {30, 0}}; // in , out
@@ -221,6 +225,8 @@ Pt pin_outward(const syms::Component& c, const Placement& pl, int pin_index) {
         break;
     case Kind::ANNOT_SUM:
     case Kind::ANNOT_MUL:
+    case Kind::BSUM:
+    case Kind::BMUL:
         if (pin_index == 0) local = {-1, 0};
         else if (pin_index == 1) local = {0, 1};
         else local = {1, 0};
@@ -282,8 +288,10 @@ LocalBox body_local_box(Kind k) {
     case Kind::FDOPAMP: return {-26, -22, 34, 22};
     case Kind::AMP: return {-26, -20, 30, 20};
     case Kind::GM: return {-20, -35, 30, 35};
-    case Kind::IS: return {-16, -16, 16, 16};
-    case Kind::SBLK: return {-16, -16, 16, 16};
+    case Kind::IS: return {-26, -20, 26, 20};
+    case Kind::SBLK: return {-26, -20, 26, 20};
+    case Kind::BSUM:
+    case Kind::BMUL: return {-20, -18, 20, 20};
     case Kind::T: return {-34, -22, 34, 22};
     case Kind::K: return {-8, -8, 8, 8};
     case Kind::GND: return {-12, 0, 12, 21};

@@ -221,6 +221,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     wxString val_text = (syms::has_value(c.kind) && !c.value_text.empty())
                             ? wxString::FromUTF8(c.value_text)
                             : wxString();
+    if (c.kind == Kind::IS || c.kind == Kind::SBLK)
+        val_text = wxString::FromUTF8(syms::poly_display(c));
 
     bool amplifier = c.kind == Kind::OPAMP || c.kind == Kind::OTA ||
                      c.kind == Kind::FDOTA || c.kind == Kind::GM ||

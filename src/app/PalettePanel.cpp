@@ -40,6 +40,8 @@ const CompEntry kComps[] = {
     {"CCVS",     Kind::CCVS},
     {"1/s",      Kind::IS},
     {"s",        Kind::SBLK},
+    {"Sum",      Kind::BSUM},
+    {"Mult",     Kind::BMUL},
 };
 } // namespace
 

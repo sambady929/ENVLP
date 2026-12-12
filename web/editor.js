@@ -407,6 +407,7 @@ const UNIT_TEXT = { Ohm: 'Ω', F: 'F', H: 'H', S: 'S', V: 'V', A: 'A',
                     Hz: 'Hz', m: 'm', '': '' };
 
 function componentValue(c) {
+  if (c.kind === 'IS' || c.kind === 'SBLK') return c.poly_text || '';
   if (!c.has_value || !c.value) return '';
   return c.value + (c.mult !== c.den ? ' ×' + c.mult + '/' + c.den
                                      : (c.mult > 1 ? ' ×' + c.mult : ''));
@@ -897,7 +898,10 @@ function drawComponents(ctx, doc, wantLayer) {
     // correct again.
     const upright = Math.abs((c.rot || 0) % 180) === 0;
     const horiz = isAmp ? upright : (box[2] - box[0]) >= (box[3] - box[1]);
-    const value = ED.showValues ? componentValue(c) : '';
+    const value = ED.showValues
+      ? ((c.kind === 'IS' || c.kind === 'SBLK') ? (c.poly_text || '')
+                                                 : componentValue(c))
+      : '';
     const paras = ED.showValues ? enabledParasitics(c) : [];
     const cx = (box[0] + box[2]) / 2;
     const cy = (box[1] + box[3]) / 2;
@@ -2327,7 +2331,42 @@ function renderProps() {
       refrow.appendChild(showWrap);
       host.appendChild(refrow);
     }
-    if (c.kind === 'K') {
+    if (c.kind === 'IS' || c.kind === 'SBLK') {
+      const coeffs = (c.poly && c.poly.length) ? c.poly.slice() : ['0', '1'];
+      const note = document.createElement('div');
+      note.className = 'status';
+      note.textContent = c.kind === 'IS'
+        ? 'H(s) = 1 / (c0 + c1*s + ...)'
+        : 'H(s) = c0 + c1*s + ...';
+      host.appendChild(note);
+      const order = document.createElement('select');
+      for (let i = 0; i <= 10; ++i) {
+        const o = document.createElement('option');
+        o.value = String(i);
+        o.textContent = String(i);
+        order.appendChild(o);
+      }
+      order.value = String(Math.max(0, coeffs.length - 1));
+      order.addEventListener('change', () => {
+        const n = Math.max(0, Math.min(10, parseInt(order.value, 10) || 0));
+        const next = coeffs.slice(0, n + 1);
+        while (next.length < n + 1) next.push(next.length === n ? '1' : '0');
+        docSet([{ op: 'note', ref: ref, field: 'poly', value: next.join(';') }]);
+      });
+      row('Order', order);
+      const inputs = [];
+      const commit = () => docSet([{ op: 'note', ref: ref, field: 'poly',
+                                     value: inputs.map((x) => x.value).join(';') }]);
+      for (let i = 0; i < coeffs.length; ++i) {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.value = coeffs[i] || '0';
+        input.title = 'Coefficient of s^' + i;
+        input.addEventListener('change', commit);
+        inputs.push(input);
+        row('s^' + i, input);
+      }
+    } else if (c.kind === 'K') {
       // A coupling marker names the two inductors it ties together; it has
       // no value of its own.
       const inductors = (ED.doc.components || []).filter((o) => o.kind === 'L');
@@ -2346,6 +2385,18 @@ function renderProps() {
       };
       row('Couples L:', picker(0));
       row('with L:', picker(1));
+    } else if (c.kind === 'BSUM') {
+      const sub = document.createElement('label');
+      sub.className = 'refshow';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!c.sum_subtract_b;
+      cb.addEventListener('change', () =>
+        docSet([{ op: 'note', ref: ref, field: 'subtract',
+                  value: cb.checked ? 'true' : 'false' }]));
+      sub.appendChild(cb);
+      sub.appendChild(document.createTextNode(' Subtract B'));
+      host.appendChild(sub);
     } else if (c.kind === 'VDD') {
       // The supply rail has no per-symbol value; its level is a DC analysis
       // setting. Show the same note as the desktop, even for a copy.
@@ -2370,26 +2421,28 @@ function renderProps() {
         c.value_unit));
     }
 
-    // copies: "copy of <unit>", n or n/d
-    const units = (ED.doc.components || []).filter((o) => o.ref !== ref && o.kind === c.kind);
-    const sel = document.createElement('select');
-    sel.innerHTML = '<option value="">(none)</option>' +
-      units.map((o) => '<option value="' + o.ref + '">copy of ' + o.ref + '</option>').join('');
-    sel.value = c.mirror || '';
-    sel.addEventListener('change', () => docSet([{ op: 'mirror', ref: ref, unit: sel.value, mult: c.mult, den: c.den }]));
-    row('copies', sel);
+    // copies: only real electrical components can be copied/ratioed.
+    if (!c.note) {
+      const units = (ED.doc.components || []).filter((o) => o.ref !== ref && o.kind === c.kind);
+      const sel = document.createElement('select');
+      sel.innerHTML = '<option value="">(none)</option>' +
+        units.map((o) => '<option value="' + o.ref + '">copy of ' + o.ref + '</option>').join('');
+      sel.value = c.mirror || '';
+      sel.addEventListener('change', () => docSet([{ op: 'mirror', ref: ref, unit: sel.value, mult: c.mult, den: c.den }]));
+      row('copies', sel);
 
-    if (c.mirror) {
-      const m = document.createElement('input');
-      m.value = c.den > 1 ? c.mult + '/' + c.den : String(c.mult);
-      m.title = 'n or n/d';
-      m.addEventListener('change', () => {
-        const m2 = m.value.trim().split('/');
-        docSet([{ op: 'mirror', ref: ref, unit: c.mirror,
-                  mult: parseInt(m2[0], 10) || 1,
-                  den: parseInt(m2[1] || '1', 10) || 1 }]);
-      });
-      row('×', m);
+      if (c.mirror) {
+        const m = document.createElement('input');
+        m.value = c.den > 1 ? c.mult + '/' + c.den : String(c.mult);
+        m.title = 'n or n/d';
+        m.addEventListener('change', () => {
+          const m2 = m.value.trim().split('/');
+          docSet([{ op: 'mirror', ref: ref, unit: c.mirror,
+                    mult: parseInt(m2[0], 10) || 1,
+                    den: parseInt(m2[1] || '1', 10) || 1 }]);
+        });
+        row('×', m);
+      }
     }
 
     // The model parameters: gm, ro, Cgs, and the passives' parasitics. They

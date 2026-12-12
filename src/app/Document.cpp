@@ -98,6 +98,9 @@ std::string Document::add(const syms::Component& c, double x, double y) {
             default: break;
         }
     }
+    if ((nc.kind == syms::Kind::IS || nc.kind == syms::Kind::SBLK) &&
+        nc.poly_coeffs.empty())
+        nc.poly_coeffs = {"0", "1"};
     circuit.comps.push_back(nc);
 
     Placement pl;
@@ -2381,6 +2384,16 @@ std::string Document::serialize() const {
         if (!c.show_ref) o << " show-ref=\"false\"";
         if (c.ref_font_size != 16)
             o << " ref-font-size=\"" << c.ref_font_size << "\"";
+        if (!c.poly_coeffs.empty()) {
+            o << " poly=\"";
+            for (size_t pi = 0; pi < c.poly_coeffs.size(); ++pi) {
+                if (pi) o << ";";
+                o << xml_escape(c.poly_coeffs[pi]);
+            }
+            o << "\"";
+        }
+        if (c.kind == syms::Kind::BSUM && c.sum_subtract_b)
+            o << " subtract=\"true\"";
         if (syms::is_annotation(c.kind)) {
             if (c.note_stroke != "#10141a")
                 o << " stroke=\"" << xml_escape(c.note_stroke) << "\"";
@@ -2778,6 +2791,19 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.note_opacity = int(node_num(x, "opacity", 100.0));
             c.note_layer = x.attr("layer", "foreground");
             c.note_order = int(node_num(x, "order", 0.0));
+            c.sum_subtract_b = parse_bool(x.attr("subtract", "false"), false);
+            {
+                const std::string raw = x.attr("poly");
+                size_t start = 0;
+                while (start < raw.size()) {
+                    size_t semi = raw.find(';', start);
+                    c.poly_coeffs.push_back(raw.substr(
+                        start, semi == std::string::npos ? std::string::npos
+                                                         : semi - start));
+                    if (semi == std::string::npos) break;
+                    start = semi + 1;
+                }
+            }
             {
                 const std::string raw = x.attr("points");
                 size_t start = 0;

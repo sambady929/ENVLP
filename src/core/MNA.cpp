@@ -54,6 +54,29 @@ using GiNaC::matrix;
 // numerically so H(s) stays in terms of the real design variables. Integral
 // values (including "1e5") are stamped as exact integers so downstream
 // rational simplification and gcd cancellation stay exact.
+// Ideal s/1-s blocks. The coefficient list is c0 + c1*s + ... + cn*s^n; an
+// empty list falls back to the legacy K*s / 1/(K*s) behaviour.
+ex poly_transfer_ex(const Component& c, bool reciprocal, const ex& s) {
+    std::vector<std::string> coeffs = c.poly_coeffs;
+    if (coeffs.empty()) {
+        double k = c.estimate();
+        if (!std::isfinite(k) || k == 0.0) k = 1.0;
+        coeffs = {"0", std::to_string(k)};
+    }
+    ex p = 0;
+    ex sp = 1;
+    for (const auto& text : coeffs) {
+        double v = 0.0;
+        if (!eng::parse_value(text, v) || !std::isfinite(v)) v = 0.0;
+        p += ex(v) * sp;
+        sp *= s;
+    }
+    if (!reciprocal) return p;
+    if (p.is_zero())
+        throw std::runtime_error("1/s block denominator is zero");
+    return (ex(1) / p).normal();
+}
+
 ex gain_ex(const Component& c) {
     const std::string& t = c.value_text;
     bool plain = !t.empty();
@@ -352,6 +375,28 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
     // stamp and the pruner both see the materialised device model.
     Circuit circ = cin;
     resolve_mirrors(circ);
+
+    // Summing/multiplier junctions are block-diagram operators: their inputs
+    // must come from an s/1-s block output. Outputs may drive anything.
+    for (const auto& c : circ.comps) {
+        if (c.kind != Kind::BSUM && c.kind != Kind::BMUL) continue;
+        for (int pin = 0; pin < 2 && pin < int(c.nodes.size()); ++pin) {
+            const std::string& node = c.nodes[pin];
+            bool driven = false;
+            for (const auto& d : circ.comps) {
+                if (&d == &c) continue;
+                if (d.kind != Kind::IS && d.kind != Kind::SBLK) continue;
+                if (d.nodes.size() > 1 && d.nodes[1] == node) {
+                    driven = true;
+                    break;
+                }
+            }
+            if (!driven)
+                throw std::runtime_error(
+                    c.ref + ": " + (pin == 0 ? "A" : "B") +
+                    " input must be driven by an s or 1/s block");
+        }
+    }
 
     // VDD is a single anonymous supply net: two VDD symbols are electrically
     // one ideal source on the same rail. Collapse extra VDD components so they
@@ -1011,31 +1056,69 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
             if (cp >= 0) sys.Y(k, k) -= gain; // -gain * i_ctrl
             break;
         }
-        case Kind::IS: {
-            // ideal 1/s block: branch current i flows in at `in`, out at `out`,
-            // with K*s*i = v(in) - v(out). K is the value (empty = 1); K=12
-            // gives the 1/(12*s) behaviour. The default K=1 is the plain 1/s
-            // integrator used by the op-amp macro-model.
-            int a = idx(nd[0]), bb = idx(nd[1]);
-            int br = sys.branch_idx.at(c.ref);
-            stamp_branch(a, bb, br);
-            sys.Y(br, br) -= gain_ex(c) * s;
+        case Kind::IS:
+        case Kind::SBLK: {
+            if (!c.poly_coeffs.empty()) {
+                // Polynomial signal block: v(out) = H(s) * v(in), referenced
+                // to ground like the rest of the schematic. H is the
+                // polynomial for an s block, or its reciprocal for a 1/s
+                // block. Chaining blocks output -> input multiplies them.
+                int a = idx(nd[0]), o = idx(nd[1]);
+                int br = sys.branch_idx.at(c.ref);
+                ex h = poly_transfer_ex(c, c.kind == Kind::IS, s);
+                if (o >= 0) {
+                    sys.Y(o, br) += 1;
+                    sys.Y(br, o) += 1;
+                }
+                if (a >= 0) sys.Y(br, a) -= h;
+                break;
+            }
+            // Legacy series element (old files / internal macro models): the
+            // value K scales the ideal s / 1/s impedance.
+            if (c.kind == Kind::IS) {
+                int a = idx(nd[0]), bb = idx(nd[1]);
+                int br = sys.branch_idx.at(c.ref);
+                stamp_branch(a, bb, br);
+                sys.Y(br, br) -= gain_ex(c) * s;
+            } else {
+                int a = idx(nd[0]), bb = idx(nd[1]);
+                int br = sys.branch_idx.at(c.ref);
+                if (a >= 0) sys.Y(a, br) += 1;
+                if (bb >= 0) sys.Y(bb, br) -= 1;
+                sys.Y(br, br) += 1;
+                ex k = gain_ex(c);
+                if (a >= 0) sys.Y(br, a) -= k * s;
+                if (bb >= 0) sys.Y(br, bb) += k * s;
+            }
             break;
         }
-        case Kind::SBLK: {
-            // ideal s block (differentiator): i = K*s*(v(in) - v(out)).
-            // The branch current i flows in at `in` and out at `out`; the
-            // KVL row is i - K*s*v(in) + K*s*v(out) = 0. K is the value
-            // (empty = 1); K=12 gives the 12*s behaviour. (The 1/s block uses
-            // the dual row v(in) - v(out) - K*s*i = 0.)
-            int a = idx(nd[0]), bb = idx(nd[1]);
+        case Kind::BSUM: {
+            // v(Y) = v(A) + v(B), or v(A) - v(B) when the subtract checkbox
+            // is on. The output is a voltage source to the implicit ground.
+            int a = idx(nd[0]), b = idx(nd[1]), o = idx(nd[2]);
             int br = sys.branch_idx.at(c.ref);
-            if (a >= 0) sys.Y(a, br) += 1;
-            if (bb >= 0) sys.Y(bb, br) -= 1;
-            sys.Y(br, br) += 1;
-            ex k = gain_ex(c);
-            if (a >= 0) sys.Y(br, a) -= k * s;
-            if (bb >= 0) sys.Y(br, bb) += k * s;
+            if (o >= 0) {
+                sys.Y(o, br) += 1;
+                sys.Y(br, o) += 1;
+            }
+            if (a >= 0) sys.Y(br, a) -= 1;
+            if (b >= 0) sys.Y(br, b) += c.sum_subtract_b ? 1 : -1;
+            break;
+        }
+        case Kind::BMUL: {
+            // A true voltage product is nonlinear. Stamp a source with the
+            // symbolic auxiliary P_<ref>; Solver::solve substitutes the product
+            // of the two input node voltages once the linear network around it
+            // has been solved. This is exact for acyclic block diagrams (the
+            // expected use: s/1-s blocks feeding a multiplier).
+            int o = idx(nd[2]);
+            int br = sys.branch_idx.at(c.ref);
+            ex p = sys.params.get("P_" + c.ref);
+            if (o >= 0) {
+                sys.Y(o, br) += 1;
+                sys.Y(br, o) += 1;
+            }
+            sys.b(br, 0) = p;
             break;
         }
         case Kind::AMP: {

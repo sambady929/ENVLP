@@ -108,6 +108,7 @@ const char* envlp_symbol_art() {
         syms::Kind::GM,      syms::Kind::T,       syms::Kind::K,
         syms::Kind::NULLOR,  syms::Kind::IS,      syms::Kind::SBLK,
         syms::Kind::CCCS,    syms::Kind::CCVS,
+        syms::Kind::BSUM,    syms::Kind::BMUL,
         syms::Kind::ANNOT_PLUS,  syms::Kind::ANNOT_MINUS,
         syms::Kind::ANNOT_ARROW, syms::Kind::ANNOT_AND,
         syms::Kind::ANNOT_OR,    syms::Kind::ANNOT_NOT,

@@ -113,11 +113,27 @@ Solved solve(const Circuit& circ, const AnalysisRequest& req) {
 
     // Lazily computed per-unknown numerators (numerators over common det).
     std::map<int, ex> sol;
-    auto solution = [&](int k) -> const ex& {
+    std::map<std::string, ex> mul_subs;
+    auto substitute_multipliers = [&](ex r) {
+        if (mul_subs.empty()) return r;
+        for (int pass = 0; pass < int(mul_subs.size()) + 1; ++pass) {
+            bool changed = false;
+            for (const auto& kv : mul_subs) {
+                ex sym = out.params.get(kv.first);
+                GiNaC::exmap one;
+                one[sym] = kv.second;
+                ex next = r.subs(one);
+                if (next != r) { r = next; changed = true; }
+            }
+            if (!changed) break;
+        }
+        return r;
+    };
+    auto solution = [&](int k) -> ex {
         auto it = sol.find(k);
         if (it == sol.end())
             it = sol.emplace(k, det_with_column(sys.Y, k, sys.b)).first;
-        return it->second;
+        return substitute_multipliers(it->second);
     };
     auto node_solution = [&](const std::string& raw) -> ex {
         std::string key = (raw == "GND") ? "0" : raw;
@@ -139,6 +155,39 @@ Solved solve(const Circuit& circ, const AnalysisRequest& req) {
         }
         return solution(it->second);
     };
+
+    // Block-diagram multipliers are represented by an auxiliary source P_ref.
+    // Once the linear network is solved, substitute P_ref = V(A)*V(B). This is
+    // exact for acyclic block diagrams; feedback through a multiplier is a
+    // genuinely nonlinear system and is rejected with a clear error.
+    {
+        std::vector<const Component*> muls;
+        for (const auto& cc : circ.comps)
+            if (cc.kind == Kind::BMUL) muls.push_back(&cc);
+        for (int pass = 0; pass < int(muls.size()) + 1; ++pass) {
+            for (const Component* cc : muls) {
+                if (cc->nodes.size() < 2) continue;
+                const std::string pname = "P_" + cc->ref;
+                ex p = out.params.get(pname);
+                auto value_of = [&](const std::string& node) -> ex {
+                    if (node == "0" || node == "GND") return ex(0);
+                    return node_solution(node);
+                };
+                ex va = value_of(cc->nodes[0]);
+                ex vb = value_of(cc->nodes[1]);
+                if (va.has(p) || vb.has(p))
+                    throw std::runtime_error(
+                        cc->ref + ": multiplier feedback is nonlinear and is "
+                        "not supported");
+                // node_solution is a numerator over the common determinant;
+                // the actual input voltages are numerator/det.
+                mul_subs[pname] = (va * vb / (det * det)).normal();
+            }
+        }
+        for (int pass = 0; pass < int(muls.size()) + 1; ++pass)
+            for (auto& kv : mul_subs)
+                kv.second = substitute_multipliers(kv.second);
+    }
 
     // The output may be a single probe (V(node) / I(ref)) or a linear
     // combination of probes with +/- and an optional numeric coefficient, e.g.

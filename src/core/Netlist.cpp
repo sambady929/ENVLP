@@ -35,6 +35,8 @@ std::string kind_token(Kind k) {
         case Kind::SBLK: return "SBLK";
         case Kind::CCCS: return "CCCS";
         case Kind::CCVS: return "CCVS";
+        case Kind::BSUM: return "BSUM";
+        case Kind::BMUL: return "BMUL";
         case Kind::ANNOT_PLUS: return "APLUS";
         case Kind::ANNOT_MINUS: return "AMINUS";
         case Kind::ANNOT_ARROW: return "AARROW";
@@ -93,6 +95,8 @@ std::string kind_display(Kind k) {
         case Kind::SBLK: return "s block";
         case Kind::CCCS: return "CCCS";
         case Kind::CCVS: return "CCVS";
+        case Kind::BSUM: return "Summing junction";
+        case Kind::BMUL: return "Multiplier";
         case Kind::ANNOT_PLUS: return "+";
         case Kind::ANNOT_MINUS: return "−";
         case Kind::ANNOT_ARROW: return "Arrow";
@@ -109,8 +113,8 @@ std::string kind_display(Kind k) {
         case Kind::ANNOT_SPDT: return "SPDT switch";
         case Kind::ANNOT_TGATE: return "Transmission gate";
         case Kind::ANNOT_COMPARATOR: return "Comparator";
-        case Kind::ANNOT_SUM: return "Summing junction";
-        case Kind::ANNOT_MUL: return "Multiplier";
+        case Kind::ANNOT_SUM: return "Block diagram summing junction";
+        case Kind::ANNOT_MUL: return "Block diagram multiplier";
         case Kind::ANNOT_CIRCLE: return "Circle";
         case Kind::ANNOT_RECT: return "Rectangle";
         case Kind::ANNOT_TRIANGLE: return "Triangle";
@@ -151,6 +155,8 @@ std::string ref_prefix(Kind k) {
         case Kind::SBLK: return "S";
         case Kind::CCCS: return "F";
         case Kind::CCVS: return "H";
+        case Kind::BSUM: return "S";
+        case Kind::BMUL: return "M";
         case Kind::ANNOT_PLUS:
         case Kind::ANNOT_MINUS:
         case Kind::ANNOT_ARROW:
@@ -186,7 +192,7 @@ bool kind_from_token(const std::string& t, Kind& out) {
         Kind::G,    Kind::NMOS, Kind::PMOS, Kind::NPN, Kind::PNP, Kind::GND,
         Kind::VDD,  Kind::D,   Kind::T,     Kind::K,  Kind::NULLOR,
         Kind::OPAMP, Kind::OTA, Kind::FDOTA, Kind::FDOPAMP, Kind::AMP, Kind::GM,
-        Kind::IS, Kind::SBLK,
+        Kind::IS, Kind::SBLK, Kind::BSUM, Kind::BMUL,
         Kind::CCCS, Kind::CCVS,
         Kind::ANNOT_PLUS, Kind::ANNOT_MINUS, Kind::ANNOT_ARROW,
         Kind::ANNOT_AND, Kind::ANNOT_OR, Kind::ANNOT_NOT,
@@ -222,6 +228,8 @@ int pin_count(Kind k) {
         case Kind::G:
         case Kind::CCCS:
         case Kind::CCVS: return 4;
+        case Kind::BSUM:
+        case Kind::BMUL: return 3;
         case Kind::NMOS:
         case Kind::PMOS: return 3;
         case Kind::NPN:
@@ -256,7 +264,9 @@ int branch_count(Kind k) {
         case Kind::T:
         case Kind::FDOPAMP:
         case Kind::CCCS:
-        case Kind::CCVS: return 1;
+        case Kind::CCVS:
+        case Kind::BSUM:
+        case Kind::BMUL: return 1;
         default: return 0;
     }
 }
@@ -298,6 +308,8 @@ std::vector<std::string> pin_names(Kind k) {
         case Kind::GM:
         case Kind::IS:
         case Kind::SBLK: return {"in", "out"};
+        case Kind::BSUM:
+        case Kind::BMUL: return {"A", "B", "Y"};
         // Drawing-only connection points. They are not electrical nodes, but
         // naming them keeps the wiring UI and the SVG/art geometry readable.
         case Kind::ANNOT_AND:
@@ -585,6 +597,34 @@ double Component::param_estimate(const std::string& p) const {
 
 std::string param_symbol(const Component& c, const std::string& p) {
     return p + "_" + c.ref; // gm_M1, Cgd_M2, ...
+}
+
+std::string poly_display(const Component& c) {
+    std::vector<std::string> coeffs = c.poly_coeffs;
+    if (coeffs.empty()) {
+        std::string k = c.value_text.empty() ? "1" : c.value_text;
+        coeffs = {"0", k};
+    }
+    std::string body;
+    for (int i = int(coeffs.size()) - 1; i >= 0; --i) {
+        const std::string& raw = coeffs[i];
+        if (raw.empty() || raw == "0" || raw == "+0" || raw == "-0") continue;
+        std::string term;
+        if (i > 0) {
+            if (raw == "1") term = "s";
+            else if (raw == "-1") term = "-s";
+            else term = raw + "*s";
+            if (i > 1) term += "^" + std::to_string(i);
+        } else {
+            term = raw;
+        }
+        if (body.empty()) body = term;
+        else if (!term.empty() && term[0] == '-') body += " - " + term.substr(1);
+        else body += " + " + term;
+    }
+    if (body.empty()) body = "0";
+    if (c.kind == Kind::IS) return "1 / (" + body + ")";
+    return body;
 }
 
 // A passives-with-a-single-value component whose value can be copied/scaled:

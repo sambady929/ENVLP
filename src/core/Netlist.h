@@ -43,6 +43,7 @@ namespace syms {
 enum class Kind {
     R, C, L, V, I, E, G, NMOS, PMOS, NPN, PNP, GND,
     VDD, D, T, K, NULLOR, OPAMP, OTA, FDOTA, FDOPAMP, AMP, GM, IS, SBLK, CCCS, CCVS,
+    BSUM, BMUL,
     // Cosmetic schematic notation. These are drawing-only parts: they have no
     // pins, take no part in the netlist or the analysis, and exist so a
     // schematic can be annotated the way an application note is.
@@ -152,6 +153,11 @@ struct Component {
     int note_opacity = 100;     // 0..100
     std::string note_layer = "foreground"; // "foreground" or "background"
     int note_order = 0;         // within the layer; larger is nearer the viewer
+    // Ideal s / 1/s blocks: coefficients c0 + c1*s + ... + cn*s^n, stored
+    // constant term first. Empty means the legacy/default first-order form.
+    std::vector<std::string> poly_coeffs;
+    // Summing junction: subtract input B instead of adding it.
+    bool sum_subtract_b = false;
     bool show_ref = true;                 // draw the reference designator
     int ref_font_size = 16;               // reference designator size (px/pt)
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps
@@ -198,6 +204,9 @@ struct Component {
 
 // Symbol name for a device parameter: "gm_M1", "Cgd_M2", ...
 std::string param_symbol(const Component& c, const std::string& p);
+// Human-readable polynomial for the ideal s/1-s blocks (s^2 + 3*s + 1, or
+// 1 / (...)). Used by the schematic labels and the web properties panel.
+std::string poly_display(const Component& c);
 
 // Whether `copy` may mirror `unit`: both must be the same kind, and both must
 // be a mirrorable device (MOSFET or BJT) or a single-value copyable passive /

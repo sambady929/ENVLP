@@ -357,6 +357,15 @@ std::string geometry() {
         js << ",\"flip_h\":" << (pl.flip_h ? "true" : "false");
         js << ",\"flip_v\":" << (pl.flip_v ? "true" : "false");
         js << ",\"value\":" << q(c.value_text);
+        js << ",\"poly\":[";
+        for (size_t pi = 0; pi < c.poly_coeffs.size(); ++pi) {
+            if (pi) js << ",";
+            js << q(c.poly_coeffs[pi]);
+        }
+        js << "]";
+        js << ",\"poly_text\":" << q(syms::poly_display(c));
+        js << ",\"sum_subtract_b\":"
+           << (c.sum_subtract_b ? "true" : "false");
         js << ",\"prefix\":" << q(syms::ref_prefix(c.kind));
         js << ",\"show_ref\":" << (c.show_ref ? "true" : "false");
         js << ",\"ref_font_size\":" << c.ref_font_size;
@@ -557,7 +566,8 @@ const char* envlp_doc_palette() {
                          syms::Kind::T, syms::Kind::K, syms::Kind::NULLOR,
                          syms::Kind::E, syms::Kind::G,
                          syms::Kind::CCCS, syms::Kind::CCVS,
-                         syms::Kind::IS, syms::Kind::SBLK})
+                         syms::Kind::IS, syms::Kind::SBLK,
+                         syms::Kind::BSUM, syms::Kind::BMUL})
         emit(k, "part");
     // Drawing/cosmetic notation: no pins, no netlist, no analysis. Text and
     // Pin are the two most-used annotation objects, so they lead the tab.
@@ -630,6 +640,22 @@ const char* envlp_doc_set(const char* ops_json) {
             if (is_shape_kind(k))
                 c.note_order = next_shape_order(
                     c.note_layer == "background" ? "background" : "foreground");
+            c.sum_subtract_b = getb(o, "subtract", false);
+            {
+                const std::string raw = get(o, "poly");
+                size_t start = 0;
+                while (start < raw.size()) {
+                    size_t semi = raw.find(';', start);
+                    c.poly_coeffs.push_back(raw.substr(
+                        start, semi == std::string::npos ? std::string::npos
+                                                         : semi - start));
+                    if (semi == std::string::npos) break;
+                    start = semi + 1;
+                }
+                if (c.poly_coeffs.empty() &&
+                    (k == syms::Kind::IS || k == syms::Kind::SBLK))
+                    c.poly_coeffs = {"0", "1"};
+            }
             {
                 const std::string raw = get(o, "points");
                 size_t start = 0;
@@ -984,6 +1010,20 @@ const char* envlp_doc_set(const char* ops_json) {
                     } else {
                         c.note_layer = layer;
                     }
+                } else if (field == "poly") {
+                    c.poly_coeffs.clear();
+                    const std::string raw = get(o, "value");
+                    size_t start = 0;
+                    while (start < raw.size()) {
+                        size_t semi = raw.find(';', start);
+                        c.poly_coeffs.push_back(raw.substr(
+                            start, semi == std::string::npos
+                                       ? std::string::npos : semi - start));
+                        if (semi == std::string::npos) break;
+                        start = semi + 1;
+                    }
+                } else if (field == "subtract") {
+                    c.sum_subtract_b = getb(o, "value", false);
                 }
             }
             g_doc.dirty = true;
