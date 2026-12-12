@@ -221,7 +221,9 @@ function drawGhost(ctx) {
   if (!art) return;
   ctx.save();
   ctx.translate(ED.mouse.x, ED.mouse.y);
-  ctx.rotate((ED.placeRot || 0) * Math.PI / 180);
+  const pk = (ED.palette || []).find((k) => k.token === ED.placing);
+  const placeNote = !!(pk && pk.group === 'note');
+  ctx.rotate((placeNote ? 1 : -1) * (ED.placeRot || 0) * Math.PI / 180);
   ctx.scale(ED.placeFlipH ? -1 : 1, ED.placeFlipV ? -1 : 1);
   ctx.globalAlpha = 0.55;
   ctx.fillStyle = '#2f6fed';
@@ -627,7 +629,12 @@ function drawComponents(ctx, doc) {
     const selected = ED.selection.has(c.ref);
     ctx.save();
     ctx.translate(c.x, c.y);
-    ctx.rotate((c.rot || 0) * Math.PI / 180);
+    // The document's positive rotation is counter-clockwise (the desktop and
+    // pin geometry use that convention); the browser canvas rotates positive
+    // angles clockwise. Cosmetic notation is the exception because its pins
+    // use the canvas convention.
+    const rotSign = c.note ? 1 : -1;
+    ctx.rotate(rotSign * (c.rot || 0) * Math.PI / 180);
     ctx.scale(c.flip_h ? -1 : 1, c.flip_v ? -1 : 1);
     if (art) {
       ctx.fillStyle = '#10141a';
@@ -697,13 +704,15 @@ function drawComponents(ctx, doc) {
         }
       }
     } else if (horiz) {
-      // A quarter-turned transistor reads horizontally, but its reference
-      // above the body covers the device. The values below are already in a
-      // good place, so put the reference beside the first value line instead.
-      let y = box[3] + (isAmp ? 11 : 2);
+      // A quarter-turned transistor reads horizontally. Its gate lead points
+      // up or down, so put the whole annotation block on the other vertical
+      // side; otherwise the gate lead runs straight through the values.
       const first = value || (paras.length ? paras[0] : '');
-      if (isTrans) {
-        ctx.textBaseline = 'top';
+      const gate = isTrans && c.pins ? c.pins[1] : null;
+      const above = !!(gate && gate.y > (box[1] + box[3]) / 2 + 0.5);
+      if (isTrans && above) {
+        let y = box[1] - 4;
+        ctx.textBaseline = 'bottom';
         if (showRef) {
           if (first) {
             const firstFont = value ? "12px 'Segoe UI', sans-serif"
@@ -711,32 +720,65 @@ function drawComponents(ctx, doc) {
             ctx.font = firstFont;
             const lw = ctx.measureText(first).width;
             ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
-            drawComponentRef(ctx, c, cx - lw / 2 - 5, y, 'right', 'top');
+            drawComponentRef(ctx, c, cx - lw / 2 - 5, y, 'right', 'bottom');
           } else {
             ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
-            drawComponentRef(ctx, c, cx, y, 'center', 'top');
+            drawComponentRef(ctx, c, cx, y, 'center', 'bottom');
           }
         }
-      } else if (showRef) {
-        // A horizontal capacitor's plates are tall, so give the (now larger)
-        // reference a few more pixels of clearance above the body.
-        const refGap = c.kind === 'C' ? 6 : 2;
-        drawComponentRef(ctx, c, cx, box[1] - refGap, 'center', 'bottom');
-      }
-      if (value) {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#3a4150';
-        ctx.font = "12px 'Segoe UI', sans-serif";
-        ctx.textBaseline = 'top';
-        ctx.fillText(value, cx, y);
-        y += 14;
-      }
-      if (paras.length) {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#6b7284';
-        ctx.font = "11px 'Segoe UI', sans-serif";
-        ctx.textBaseline = 'top';
-        for (const line of paras) { ctx.fillText(line, cx, y); y += 13; }
+        if (value) {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#3a4150';
+          ctx.font = "12px 'Segoe UI', sans-serif";
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(value, cx, y);
+          y -= 14;
+        }
+        if (paras.length) {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#6b7284';
+          ctx.font = "11px 'Segoe UI', sans-serif";
+          ctx.textBaseline = 'bottom';
+          for (const line of paras) { ctx.fillText(line, cx, y); y -= 13; }
+        }
+      } else {
+        let y = box[3] + (isAmp ? 11 : 2);
+        if (isTrans) {
+          ctx.textBaseline = 'top';
+          if (showRef) {
+            if (first) {
+              const firstFont = value ? "12px 'Segoe UI', sans-serif"
+                                      : "11px 'Segoe UI', sans-serif";
+              ctx.font = firstFont;
+              const lw = ctx.measureText(first).width;
+              ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+              drawComponentRef(ctx, c, cx - lw / 2 - 5, y, 'right', 'top');
+            } else {
+              ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+              drawComponentRef(ctx, c, cx, y, 'center', 'top');
+            }
+          }
+        } else if (showRef) {
+          // A horizontal capacitor's plates are tall, so give the (now larger)
+          // reference a few more pixels of clearance above the body.
+          const refGap = c.kind === 'C' ? 6 : 2;
+          drawComponentRef(ctx, c, cx, box[1] - refGap, 'center', 'bottom');
+        }
+        if (value) {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#3a4150';
+          ctx.font = "12px 'Segoe UI', sans-serif";
+          ctx.textBaseline = 'top';
+          ctx.fillText(value, cx, y);
+          y += 14;
+        }
+        if (paras.length) {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#6b7284';
+          ctx.font = "11px 'Segoe UI', sans-serif";
+          ctx.textBaseline = 'top';
+          for (const line of paras) { ctx.fillText(line, cx, y); y += 13; }
+        }
       }
     } else {
       // A transistor's gate/base is pin 1. Put the label on the side

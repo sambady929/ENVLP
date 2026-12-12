@@ -262,9 +262,15 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // above-the-part anchor. Put the reference below the body instead, where
     // the value text already sits for a horizontal part.
     if (three_pin && horizontal) {
-        if (c.show_ref)
-            dc.DrawText(ref_text, wxPoint(int(cx - ref_ts.x / 2.0),
-                                          int(by1 + 4.0)));
+        // The gate lead points up or down on a sideways transistor; put the
+        // reference on the other vertical side instead of across the lead.
+        bool gate_below = false;
+        auto offs = pin_offsets(c.kind);
+        if (offs.size() > 1) gate_below = transform_pt(offs[1], pl).second > 0.0;
+        if (c.show_ref) {
+            double ry = gate_below ? (by0 - 4.0 - ref_ts.y) : (by1 + 4.0);
+            dc.DrawText(ref_text, wxPoint(int(cx - ref_ts.x / 2.0), int(ry)));
+        }
         dc.SetFont(base);
         return;
     }
