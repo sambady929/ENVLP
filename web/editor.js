@@ -718,7 +718,10 @@ function drawComponents(ctx, doc) {
           }
         }
       } else if (showRef) {
-        drawComponentRef(ctx, c, cx, box[1] - 2, 'center', 'bottom');
+        // A horizontal capacitor's plates are tall, so give the (now larger)
+        // reference a few more pixels of clearance above the body.
+        const refGap = c.kind === 'C' ? 6 : 2;
+        drawComponentRef(ctx, c, cx, box[1] - refGap, 'center', 'bottom');
       }
       if (value) {
         ctx.textAlign = 'center';

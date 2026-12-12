@@ -241,8 +241,8 @@ LocalBox body_local_box(Kind k) {
     case Kind::V: return {-13, -17, 13, 13};
     case Kind::I: return {-13, -17, 13, 13};
     // MOSFET: gate bar + channel, roughly this footprint
-    case Kind::NMOS: return {-29, -16, 0, 16};
-    case Kind::PMOS: return {-29, -16, 0, 16};
+    case Kind::NMOS: return {-16, -22, 12, 22};
+    case Kind::PMOS: return {-16, -22, 12, 22};
     case Kind::NPN: return {-14, -22, 16, 22};
     case Kind::PNP: return {-14, -22, 16, 22};
     // controlled sources: the box is ±26 wide, ±20 tall

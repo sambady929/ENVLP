@@ -248,6 +248,9 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
             case Kind::GM:
                 gap = 0.0; // body box is taller than the ink: hug it
                 break;
+            case Kind::C:
+                gap = 4.0; // horizontal capacitor: clear the tall plates
+                break;
             default:
                 gap = 1.5;
                 break;
