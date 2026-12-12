@@ -115,6 +115,10 @@ public:
     // Adds the component and gives it a free reference/placement.
     std::string add(const syms::Component& c, double x, double y);
     void remove(const std::string& ref);
+    // Rename a component while keeping its fixed kind prefix (R, C, U, ...).
+    // Wires, mirror links, coupling links and the analysis input follow it.
+    bool rename_component(const std::string& old_ref,
+                          const std::string& new_ref, std::string& err);
     // Remove a wire (by index). Any net label that was attached only to this
     // wire is removed with it, so a deleted wire never leaves an orphan label
     // floating in space.

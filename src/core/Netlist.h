@@ -28,6 +28,7 @@ namespace syms {
 //             the same as the op-amp -- a differential input and a single
 //             ended output -- but it converts voltage to current, and its
 //             output resistance is a parallel resistance, not a series one
+//   FDOTA   : 4 pins  [in+, in-, out+, out-]  fully differential OTA
 //   FDOPAMP : 4 pins  [in+, in-, out+, out-]  fully differential op-amp
 //   AMP     : 2 pins  [in, out]      gain block, inverting side grounded
 //   GM      : 2 pins  [in, out]      transconductance: the same as the
@@ -40,7 +41,7 @@ namespace syms {
 // ---------------------------------------------------------------------------
 enum class Kind {
     R, C, L, V, I, E, G, NMOS, PMOS, NPN, PNP, GND,
-    VDD, D, T, K, NULLOR, OPAMP, OTA, FDOPAMP, AMP, GM, IS, SBLK, CCCS, CCVS,
+    VDD, D, T, K, NULLOR, OPAMP, OTA, FDOTA, FDOPAMP, AMP, GM, IS, SBLK, CCCS, CCVS,
     // Cosmetic schematic notation. These are drawing-only parts: they have no
     // pins, take no part in the netlist or the analysis, and exist so a
     // schematic can be annotated the way an application note is.
@@ -129,6 +130,7 @@ struct Component {
     bool note_bold = false;
     bool note_italic = false;
     bool note_underline = false;
+    bool show_ref = true;                 // draw the reference designator
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps
     // Independent V/I sources carry a DC value and an AC value, used by the
     // large-signal DC analysis and the (superposition) AC analysis respectively.

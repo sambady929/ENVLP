@@ -110,6 +110,65 @@ std::string Document::add(const syms::Component& c, double x, double y) {
     return nc.ref;
 }
 
+bool Document::rename_component(const std::string& old_ref,
+                                const std::string& new_ref, std::string& err) {
+    err.clear();
+    if (old_ref == new_ref) return true;
+    auto it = std::find_if(circuit.comps.begin(), circuit.comps.end(),
+                           [&](const syms::Component& c) {
+                               return c.ref == old_ref;
+                           });
+    if (it == circuit.comps.end()) {
+        err = "no such component";
+        return false;
+    }
+    if (new_ref.empty()) {
+        err = "name cannot be empty";
+        return false;
+    }
+    const std::string prefix = syms::ref_prefix(it->kind);
+    if (new_ref.size() <= prefix.size() ||
+        new_ref.compare(0, prefix.size(), prefix) != 0) {
+        err = "name must keep the " + prefix + " prefix";
+        return false;
+    }
+    for (char ch : new_ref) {
+        if (!std::isalnum((unsigned char)ch) && ch != '_') {
+            err = "name may contain only letters, digits and _";
+            return false;
+        }
+    }
+    if (circuit.find(new_ref)) {
+        err = "name '" + new_ref + "' is already in use";
+        return false;
+    }
+
+    it->ref = new_ref;
+    auto pl = placements.find(old_ref);
+    if (pl != placements.end()) {
+        Placement p = pl->second;
+        placements.erase(pl);
+        placements[new_ref] = p;
+    }
+    for (auto& w : wires) {
+        if (w.a.kind == WireEnd::Kind::Pin && w.a.ref == old_ref)
+            w.a.ref = new_ref;
+        if (w.b.kind == WireEnd::Kind::Pin && w.b.ref == old_ref)
+            w.b.ref = new_ref;
+        for (auto& pp : w.pin_points)
+            if (pp.end.kind == WireEnd::Kind::Pin && pp.end.ref == old_ref)
+                pp.end.ref = new_ref;
+    }
+    for (auto& c : circuit.comps) {
+        if (c.mirror_ref == old_ref) c.mirror_ref = new_ref;
+        for (auto& l : c.links)
+            if (l == old_ref) l = new_ref;
+    }
+    if (req.input_ref == old_ref) req.input_ref = new_ref;
+    dirty = true;
+    return true;
+}
+
 void Document::remove(const std::string& ref) {
     auto it = std::find_if(circuit.comps.begin(), circuit.comps.end(),
                            [&](const syms::Component& c) { return c.ref == ref; });
@@ -2319,6 +2378,7 @@ std::string Document::serialize() const {
               << " italic=\"" << xml_bool(c.note_italic) << "\""
               << " underline=\"" << xml_bool(c.note_underline) << "\"";
         }
+        if (!c.show_ref) o << " show-ref=\"false\"";
         o << ">\n";
         auto pn = syms::pin_names(c.kind);
         for (size_t pi = 0; pi < pn.size(); ++pi)
@@ -2681,6 +2741,7 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.note_bold = parse_bool(x.attr("bold", "false"), false);
             c.note_italic = parse_bool(x.attr("italic", "false"), false);
             c.note_underline = parse_bool(x.attr("underline", "false"), false);
+            c.show_ref = parse_bool(x.attr("show-ref", "true"), true);
             c.nodes.assign(syms::pin_count(kind), "");
             for (const auto& ch : x.children) {
                 if (ch.name == "pin") {

@@ -381,8 +381,8 @@ const TRANSISTOR_KINDS = new Set(['NMOS', 'PMOS', 'NPN', 'PNP']);
 // Amplifiers all read the same way: reference above, value below. The OTA
 // and Gm are taller than they are wide, so without this they fell into the
 // side-label branch and looked nothing like the op-amps next to them.
-const AMPLIFIER_KINDS = new Set(['OPAMP', 'OTA', 'GM', 'AMP', 'FDOPAMP',
-                                 'NULLOR']);
+const AMPLIFIER_KINDS = new Set(['OPAMP', 'OTA', 'FDOTA', 'GM', 'AMP',
+                                 'FDOPAMP', 'NULLOR']);
 const UNIT_TEXT = { Ohm: 'Ω', F: 'F', H: 'H', S: 'S', V: 'V', A: 'A',
                     Hz: 'Hz', m: 'm', '': '' };
 
@@ -479,6 +479,47 @@ function noteFont(c) {
          noteFontSize(c) + "px 'Segoe UI', sans-serif";
 }
 
+// Reference designators are drawn as "R" plus a subscripted "1", "out", ...
+// The prefix is fixed by the component kind; everything after it is the
+// subscript.
+function splitComponentRef(c) {
+  const ref = c.ref || '';
+  let prefix = c.prefix || '';
+  if (prefix && !ref.startsWith(prefix)) {
+    const m = /^[A-Za-z]+/.exec(ref);
+    prefix = m ? m[0] : '';
+  }
+  const suffix = prefix && ref.startsWith(prefix) ? ref.slice(prefix.length) : ref;
+  return { prefix, suffix };
+}
+
+function drawComponentRef(ctx, c, x, y, align, baseline) {
+  const { prefix, suffix } = splitComponentRef(c);
+  if (!prefix || !suffix) {
+    ctx.textAlign = align;
+    ctx.textBaseline = baseline;
+    ctx.font = "italic bold 12px 'Segoe UI', sans-serif";
+    ctx.fillText(prefix || suffix, x, y);
+    return;
+  }
+  const refFont = "italic bold 12px 'Segoe UI', sans-serif";
+  const subFont = "italic bold 8.5px 'Segoe UI', sans-serif";
+  ctx.font = refFont;
+  const pw = ctx.measureText(prefix).width;
+  ctx.font = subFont;
+  const sw = ctx.measureText(suffix).width;
+  const total = pw + sw;
+  let start = x;
+  if (align === 'center') start = x - total / 2;
+  else if (align === 'right') start = x - total;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = baseline;
+  ctx.font = refFont;
+  ctx.fillText(prefix, start, y);
+  ctx.font = subFont;
+  ctx.fillText(suffix, start + pw, y + 3);
+}
+
 // A free-standing notation text. The content is per component, so it is not
 // part of the shared symbol artwork; the anchor is the component origin.
 function drawTextNote(ctx, c, selected) {
@@ -486,8 +527,13 @@ function drawTextNote(ctx, c, selected) {
   if (!text) return;
   const size = noteFontSize(c);
   const color = selected ? '#2f6fed' : '#10141a';
-  const tex = noteMathSource(text);
+  let tex = noteMathSource(text);
   if (tex !== null) {
+    // Carry the Text note's styling into the math itself. \underline is a
+    // proper math underline, so it survives the SVG rasterisation.
+    if (c.bold) tex = '\\mathbf{' + tex + '}';
+    if (c.italic) tex = '\\mathit{' + tex + '}';
+    if (c.underline) tex = '\\underline{' + tex + '}';
     const math = noteMathImage(tex, size, color);
     if (math.ready) {
       ctx.save();
@@ -495,14 +541,6 @@ function drawTextNote(ctx, c, selected) {
       ctx.rotate((c.rot || 0) * Math.PI / 180);
       ctx.scale(c.flip_h ? -1 : 1, c.flip_v ? -1 : 1);
       ctx.drawImage(math.img, -math.w / 2, -math.h / 2, math.w, math.h);
-      if (c.underline) {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(1, size / 16);
-        ctx.beginPath();
-        ctx.moveTo(-math.w / 2, math.h * 0.45);
-        ctx.lineTo(math.w / 2, math.h * 0.45);
-        ctx.stroke();
-      }
       ctx.restore();
       return;
     }
@@ -627,6 +665,7 @@ function drawComponents(ctx, doc) {
     const isVdd = c.kind === 'VDD';
     const isTrans = TRANSISTOR_KINDS.has(c.kind);
     const isAmp = AMPLIFIER_KINDS.has(c.kind);
+    const showRef = c.show_ref !== false;
     // An amplifier's label layout follows its signal direction, not the
     // aspect ratio of the artwork: OTA/Gm are tall trapezoids but still read
     // left-to-right, so their text belongs above and below like an op-amp.
@@ -645,13 +684,15 @@ function drawComponents(ctx, doc) {
     if (isGnd) {
       // no label
     } else if (isVdd) {
-      if (horiz) {
-        ctx.textBaseline = 'bottom';
-        ctx.fillText('VDD', cx, box[1] - 2);
-      } else {
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText('VDD', box[2] + 4, cy - 1);
+      if (showRef) {
+        if (horiz) {
+          ctx.textBaseline = 'bottom';
+          ctx.fillText('VDD', cx, box[1] - 2);
+        } else {
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText('VDD', box[2] + 4, cy - 1);
+        }
       }
     } else if (horiz) {
       // A quarter-turned transistor reads horizontally, but its reference
@@ -661,24 +702,21 @@ function drawComponents(ctx, doc) {
       const first = value || (paras.length ? paras[0] : '');
       if (isTrans) {
         ctx.textBaseline = 'top';
-        if (first) {
-          const firstFont = value ? "12px 'Segoe UI', sans-serif"
-                                  : "11px 'Segoe UI', sans-serif";
-          ctx.font = firstFont;
-          const lw = ctx.measureText(first).width;
-          ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
-          ctx.font = "italic bold 12px 'Segoe UI', sans-serif";
-          ctx.textAlign = 'right';
-          ctx.fillText(c.ref, cx - lw / 2 - 5, y);
-        } else {
-          ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
-          ctx.font = "italic bold 12px 'Segoe UI', sans-serif";
-          ctx.textAlign = 'center';
-          ctx.fillText(c.ref, cx, y);
+        if (showRef) {
+          if (first) {
+            const firstFont = value ? "12px 'Segoe UI', sans-serif"
+                                    : "11px 'Segoe UI', sans-serif";
+            ctx.font = firstFont;
+            const lw = ctx.measureText(first).width;
+            ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+            drawComponentRef(ctx, c, cx - lw / 2 - 5, y, 'right', 'top');
+          } else {
+            ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+            drawComponentRef(ctx, c, cx, y, 'center', 'top');
+          }
         }
-      } else {
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(c.ref, cx, box[1] - 2);
+      } else if (showRef) {
+        drawComponentRef(ctx, c, cx, box[1] - 2, 'center', 'bottom');
       }
       if (value) {
         ctx.textAlign = 'center';
@@ -711,12 +749,10 @@ function drawComponents(ctx, doc) {
       if (isTrans) {
         // Start flush with the top of the device body, beside the drain.
         y = box[1] + 0.5;
-        ctx.textBaseline = 'top';
-        ctx.fillText(c.ref, x, y);
+        if (showRef) drawComponentRef(ctx, c, x, y, align, 'top');
         y += 14;
       } else {
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(c.ref, x, cy - 1);
+        if (showRef) drawComponentRef(ctx, c, x, cy - 1, align, 'bottom');
         y = cy + (isAmp ? 7 : 1);
       }
       if (value) {
@@ -1658,6 +1694,56 @@ function renderProps() {
         host.appendChild(mathHint);
       }
       return;
+    }
+    if (!c.note && c.kind !== 'GND' && c.kind !== 'VDD') {
+      const prefix = c.prefix || '';
+      let suffix = c.ref || '';
+      if (prefix && suffix.startsWith(prefix)) suffix = suffix.slice(prefix.length);
+      const wrap = document.createElement('span');
+      wrap.className = 'refname';
+      const pre = document.createElement('span');
+      pre.className = 'refprefix';
+      pre.textContent = prefix;
+      const name = document.createElement('input');
+      name.className = 'refsuffix';
+      name.value = suffix;
+      name.title = 'The ' + prefix + ' prefix is fixed';
+      name.addEventListener('change', () => {
+        const tail = name.value.trim();
+        if (!tail) {
+          setStatus('name cannot be empty', true);
+          name.value = suffix;
+          return;
+        }
+        const next = prefix + tail;
+        if (next === c.ref) return;
+        if ((ED.doc.components || []).some((o) => o.ref === next)) {
+          setStatus('name already in use', true);
+          name.value = suffix;
+          return;
+        }
+        const old = c.ref;
+        docSet([{ op: 'rename', ref: old, name: next }]);
+        if (ED.doc.error) {
+          setStatus(ED.doc.error, true);
+          name.value = suffix;
+          return;
+        }
+        ED.selection.clear();
+        ED.selection.add(next);
+        afterChange();
+      });
+      wrap.appendChild(pre);
+      wrap.appendChild(name);
+      row('Name', wrap);
+
+      const visible = document.createElement('input');
+      visible.type = 'checkbox';
+      visible.checked = c.show_ref !== false;
+      visible.addEventListener('change', () => {
+        docSet([{ op: 'show_ref', ref: c.ref, on: visible.checked }]);
+      });
+      row('Show name', visible);
     }
     if (c.kind === 'K') {
       // A coupling marker names the two inductors it ties together; it has

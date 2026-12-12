@@ -21,6 +21,11 @@ Pt rotate_pt(Pt p, int rot);
 // Apply flip_h/flip_v then rotation (must match pin_world / the renderer).
 Pt transform_pt(Pt p, const Placement& pl);
 
+// The web canvas and the desktop's generic rotation use opposite signs.
+// Cosmetic notation is drawn with the browser's clockwise convention, so its
+// pins and hit boxes use this transform instead of transform_pt.
+Pt annotation_transform_pt(Pt p, const Placement& pl);
+
 // World position of a pin for a placed component.
 Pt pin_world(const syms::Component& c, const Placement& pl, int pin_index);
 

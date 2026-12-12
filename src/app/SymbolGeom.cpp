@@ -64,6 +64,9 @@ std::vector<Pt> pin_offsets(Kind k) {
         // in+ , in- , out on the transconductance trapezoid: the inputs
         // sit on the tall left side, the output on the short right one.
         return {{-30, -10}, {-30, 10}, {30, 0}};
+    case Kind::FDOTA:
+        // in+ , in- , out+ , out-
+        return {{-30, -10}, {-30, 10}, {30, 10}, {30, -10}};
     case Kind::FDOPAMP:
         // in+ , in- , out+ , out-.
         //
@@ -116,10 +119,19 @@ Pt transform_pt(Pt p, const Placement& pl) {
     return rotate_pt(p, pl.rot);
 }
 
+Pt annotation_transform_pt(Pt p, const Placement& pl) {
+    if (pl.flip_h) p.first = -p.first;
+    if (pl.flip_v) p.second = -p.second;
+    const double a = pl.rot * M_PI / 180.0;
+    const double c = std::cos(a), s = std::sin(a);
+    return {p.first * c - p.second * s, p.first * s + p.second * c};
+}
+
 Pt pin_world(const syms::Component& c, const Placement& pl, int pin_index) {
     auto offs = pin_offsets(c.kind);
     if (pin_index < 0 || pin_index >= int(offs.size())) return {pl.x, pl.y};
-    Pt r = transform_pt(offs[pin_index], pl);
+    Pt r = syms::is_annotation(c.kind) ? annotation_transform_pt(offs[pin_index], pl)
+                                       : transform_pt(offs[pin_index], pl);
     return {pl.x + r.first, pl.y + r.second};
 }
 
@@ -171,6 +183,10 @@ Pt pin_outward(const syms::Component& c, const Placement& pl, int pin_index) {
         // in+ , in- , out
         local = (pin_index >= 2) ? Pt{1, 0} : Pt{-1, 0};
         break;
+    case Kind::FDOTA:
+        // in+ , in- , out+ , out-
+        local = (pin_index >= 2) ? Pt{1, 0} : Pt{-1, 0};
+        break;
     case Kind::ANNOT_AND:
     case Kind::ANNOT_NAND:
     case Kind::ANNOT_OR:
@@ -201,7 +217,8 @@ Pt pin_outward(const syms::Component& c, const Placement& pl, int pin_index) {
     default:
         return {0, 0}; // no single outward axis; caller routes freely
     }
-    Pt r = transform_pt(local, pl);
+    Pt r = syms::is_annotation(c.kind) ? annotation_transform_pt(local, pl)
+                                       : transform_pt(local, pl);
     double len = std::hypot(r.first, r.second);
     if (len < 1e-9) return {0, 0};
     return {r.first / len, r.second / len};
@@ -235,6 +252,7 @@ LocalBox body_local_box(Kind k) {
     case Kind::CCVS: return {-26, -20, 26, 20};
     case Kind::OPAMP: return {-26, -22, 30, 22};
     case Kind::OTA: return {-20, -35, 30, 35};
+    case Kind::FDOTA: return {-20, -35, 30, 35};
     case Kind::NULLOR: return {-26, -20, 26, 20};
     case Kind::FDOPAMP: return {-26, -22, 34, 22};
     case Kind::AMP: return {-26, -20, 30, 20};
@@ -299,8 +317,8 @@ void note_world_box(const syms::Component& c, const Placement& pl,
             y0 = std::min(y0, circle_y - fs * 0.7);
             y1 = std::max(y1, circle_y + fs * 0.7);
         };
-        add_text(transform_pt({0.0, -7.0}, pl),
-                 transform_pt({0.0, 16.0}, pl));
+        add_text(annotation_transform_pt({0.0, -7.0}, pl),
+                 annotation_transform_pt({0.0, 16.0}, pl));
         auto canvas_pt = [&](Pt p) {
             if (pl.flip_h) p.first = -p.first;
             if (pl.flip_v) p.second = -p.second;
@@ -343,7 +361,8 @@ void symbol_bbox(const syms::Component& c, const Placement& pl, double& x0,
     Pt corners[4] = {{lb.x0, lb.y0}, {lb.x1, lb.y0},
                      {lb.x1, lb.y1}, {lb.x0, lb.y1}};
     for (const auto& cpt : corners) {
-        Pt r = transform_pt(cpt, pl);
+        Pt r = syms::is_annotation(c.kind) ? annotation_transform_pt(cpt, pl)
+                                           : transform_pt(cpt, pl);
         acc({pl.x + r.first, pl.y + r.second});
     }
     x0 -= pad;
@@ -370,7 +389,8 @@ void symbol_body_bbox(const syms::Component& c, const Placement& pl,
     Pt corners[4] = {{lb.x0, lb.y0}, {lb.x1, lb.y0},
                      {lb.x1, lb.y1}, {lb.x0, lb.y1}};
     for (const auto& cpt : corners) {
-        Pt r = transform_pt(cpt, pl);
+        Pt r = syms::is_annotation(c.kind) ? annotation_transform_pt(cpt, pl)
+                                           : transform_pt(cpt, pl);
         acc({pl.x + r.first, pl.y + r.second});
     }
     // Include the origin so a body-less kind still has a small grab box.

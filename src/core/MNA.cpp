@@ -1129,6 +1129,32 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
                 stamp_adm(o, -1, ex(1) / reg_param(sys.params, c, "Rout"));
             break;
         }
+        case Kind::FDOTA: {
+            // Fully differential transconductance: one branch current carries
+            // the differential output current, while the inputs control it.
+            ex gm = amp_gm(sys.params, c);
+            ex gbw = amp_gbw(sys.params, c);
+            int ip = idx(nd[0]), im = idx(nd[1]);
+            int op = idx(nd[2]), on = idx(nd[3]);
+            int k = sys.branch_idx.at(c.ref);
+            if (op >= 0) sys.Y(op, k) += 1;
+            if (on >= 0) sys.Y(on, k) -= 1;
+            sys.Y(k, k) += 1;
+            if (ip >= 0) sys.Y(k, ip) += gm;
+            if (im >= 0) sys.Y(k, im) -= gm;
+            if (c.param_enabled("GBW") && c.param_estimate("GBW") > 0.0)
+                sys.Y(k, k) += s * gm / gbw;
+            // Differential input and output loading.
+            if (c.param_enabled("Rin") && ip >= 0 && im >= 0)
+                stamp_adm(ip, im, ex(1) / reg_param(sys.params, c, "Rin"));
+            if (!dc_mode && c.param_enabled("Cin") && ip >= 0 && im >= 0)
+                stamp_cap(ip, im, reg_param(sys.params, c, "Cin"));
+            if (c.param_enabled("Rout") && op >= 0 && on >= 0)
+                stamp_adm(op, on, ex(1) / reg_param(sys.params, c, "Rout"));
+            if (!dc_mode && c.param_enabled("Cout") && op >= 0 && on >= 0)
+                stamp_cap(op, on, reg_param(sys.params, c, "Cout"));
+            break;
+        }
         case Kind::GM: {
             // A transconductance: the same as the amplifier, but it converts
             // the input voltage into an output current.

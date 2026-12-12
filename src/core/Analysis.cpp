@@ -1553,6 +1553,7 @@ AmpPorts amp_ports(const Component& c) {
         case Kind::OPAMP:
             if (nd.size() >= 3) return {nd[0], nd[1], nd[2], "0", true};
             break;
+        case Kind::FDOTA:
         case Kind::FDOPAMP:
             if (nd.size() >= 4) return {nd[0], nd[1], nd[2], nd[3], true};
             break;
@@ -1662,10 +1663,22 @@ void add_device_parasitics(Circuit& circ, const Component& orig,
                               nd[1], nd[0], orig.param_estimate("Cmu"));
         return;
     }
-    if (orig.kind == Kind::OTA || orig.kind == Kind::GM) {
+    if (orig.kind == Kind::OTA || orig.kind == Kind::FDOTA ||
+        orig.kind == Kind::GM) {
         if (orig.param_enabled("Rout"))
             add_synth_passive(circ, Kind::R, param_symbol(orig, "Rout"),
                               ports.op, ports.on, orig.param_estimate("Rout"));
+        if (orig.kind == Kind::FDOTA) {
+            if (orig.param_enabled("Rin"))
+                add_synth_passive(circ, Kind::R, param_symbol(orig, "Rin"),
+                                  ports.cp, ports.cn, orig.param_estimate("Rin"));
+            if (orig.param_enabled("Cin"))
+                add_synth_passive(circ, Kind::C, param_symbol(orig, "Cin"),
+                                  ports.cp, ports.cn, orig.param_estimate("Cin"));
+            if (orig.param_enabled("Cout"))
+                add_synth_passive(circ, Kind::C, param_symbol(orig, "Cout"),
+                                  ports.op, ports.on, orig.param_estimate("Cout"));
+        }
         return;
     }
     if (orig.kind == Kind::OPAMP || orig.kind == Kind::FDOPAMP ||
@@ -1773,6 +1786,7 @@ ex controlled_gain(ParamTable& pt, const Component& c) {
         case Kind::PNP:
             return reg_param(pt, c, "gm");
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::GM: {
             std::string name = param_symbol(c, "gm");
             ex sym = pt.get(name);
@@ -1807,7 +1821,7 @@ ex controlled_gain(ParamTable& pt, const Component& c) {
 
 bool has_reference_pole(Kind k) {
     return k == Kind::OPAMP || k == Kind::FDOPAMP || k == Kind::AMP ||
-           k == Kind::OTA || k == Kind::GM;
+           k == Kind::OTA || k == Kind::FDOTA || k == Kind::GM;
 }
 
 bool reference_uses_current_test(const Component& c) {
@@ -1821,6 +1835,7 @@ bool reference_uses_current_test(const Component& c) {
         case Kind::NPN:
         case Kind::PNP:
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::GM:
         case Kind::G:
         case Kind::CCCS:
@@ -1837,6 +1852,7 @@ std::string reference_gain_symbol(const Component& c) {
         case Kind::NPN:
         case Kind::PNP:
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::GM:
             return param_symbol(c, "gm");
         case Kind::OPAMP:

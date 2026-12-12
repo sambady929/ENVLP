@@ -116,8 +116,8 @@ void draw_pin_label(wxDC& dc, const syms::Component& c, const Placement& pl,
     // The circle is local (0,-7); follow it under rotation/flip, but keep the
     // port name horizontal and lateral to it. Clear the stem when it points
     // towards the label.
-    Pt rc = transform_pt({0.0, -7.0}, pl);
-    Pt rs = transform_pt({0.0, 16.0}, pl);
+    Pt rc = annotation_transform_pt({0.0, -7.0}, pl);
+    Pt rs = annotation_transform_pt({0.0, 16.0}, pl);
     const double circle_x = pl.x + rc.first;
     const double circle_y = pl.y + rc.second;
     const double stem_x = pl.x + rs.first;
@@ -192,7 +192,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         wxSize rs = dc.GetTextExtent(ref_text);
         double cx = (bx0 + bx1) / 2.0;
         dc.SetTextForeground(kRefInk);
-        dc.DrawText(ref_text, wxPoint(int(cx - rs.x / 2.0), int(by0 - rs.y)));
+        if (c.show_ref)
+            dc.DrawText(ref_text, wxPoint(int(cx - rs.x / 2.0), int(by0 - rs.y)));
         dc.SetTextForeground(kRefInk);
         dc.SetFont(base);
         return;
@@ -222,8 +223,9 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
                             : wxString();
 
     bool amplifier = c.kind == Kind::OPAMP || c.kind == Kind::OTA ||
-                     c.kind == Kind::GM || c.kind == Kind::AMP ||
-                     c.kind == Kind::FDOPAMP || c.kind == Kind::NULLOR;
+                     c.kind == Kind::FDOTA || c.kind == Kind::GM ||
+                     c.kind == Kind::AMP || c.kind == Kind::FDOPAMP ||
+                     c.kind == Kind::NULLOR;
     // OTA/Gm are tall trapezoids, but their signal path is still left-to-right:
     // give them the same above/below label layout as the other amplifiers.
     // A quarter-turn makes the pins vertical, and then the side branch is right.
@@ -257,15 +259,17 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // above-the-part anchor. Put the reference below the body instead, where
     // the value text already sits for a horizontal part.
     if (three_pin && horizontal) {
-        dc.DrawText(ref_text, wxPoint(int(cx - ref_ts.x / 2.0),
-                                      int(by1 + 4.0)));
+        if (c.show_ref)
+            dc.DrawText(ref_text, wxPoint(int(cx - ref_ts.x / 2.0),
+                                          int(by1 + 4.0)));
         dc.SetFont(base);
         return;
     }
 
     if (horizontal) {
-        dc.DrawText(ref_text,
-                    wxPoint(int(cx - ref_ts.x / 2.0), int(by0 - gap - lh)));
+        if (c.show_ref)
+            dc.DrawText(ref_text,
+                        wxPoint(int(cx - ref_ts.x / 2.0), int(by0 - gap - lh)));
         if (!val_text.IsEmpty()) {
             wxFont val_font = base;
             val_font.SetPointSize(int(fs));
@@ -297,7 +301,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
                 if (g.first > 0.0) tx = bx0 - gap - ref_ts.x;
             }
         }
-        dc.DrawText(ref_text, wxPoint(int(tx), int(stack_y)));
+        if (c.show_ref)
+            dc.DrawText(ref_text, wxPoint(int(tx), int(stack_y)));
         if (!val_text.IsEmpty()) {
             wxFont val_font = base;
             val_font.SetPointSize(int(fs));

@@ -217,6 +217,8 @@ std::string geometry() {
         js << ",\"flip_h\":" << (pl.flip_h ? "true" : "false");
         js << ",\"flip_v\":" << (pl.flip_v ? "true" : "false");
         js << ",\"value\":" << q(c.value_text);
+        js << ",\"prefix\":" << q(syms::ref_prefix(c.kind));
+        js << ",\"show_ref\":" << (c.show_ref ? "true" : "false");
         // Cosmetic text/port notes carry their content in `value` and their
         // presentation in these fields. They are ignored by the analysis.
         js << ",\"font_size\":" << c.note_font_size;
@@ -395,7 +397,8 @@ const char* envlp_doc_palette() {
                          syms::Kind::NMOS, syms::Kind::PMOS, syms::Kind::NPN,
                          syms::Kind::PNP, syms::Kind::GND, syms::Kind::VDD,
                          syms::Kind::OPAMP, syms::Kind::OTA,
-                         syms::Kind::FDOPAMP, syms::Kind::AMP, syms::Kind::GM,
+                         syms::Kind::FDOTA, syms::Kind::FDOPAMP,
+                         syms::Kind::AMP, syms::Kind::GM,
                          syms::Kind::T, syms::Kind::K, syms::Kind::NULLOR,
                          syms::Kind::E, syms::Kind::G,
                          syms::Kind::CCCS, syms::Kind::CCVS,
@@ -505,6 +508,17 @@ const char* envlp_doc_set(const char* ops_json) {
                 else if (field == "ac") c->ac_text = get(o, "text");
                 else c->value_text = get(o, "text");
             }
+        } else if (op == "rename") {
+            std::string err;
+            if (!g_doc.rename_component(get(o, "ref"), get(o, "name"), err))
+                error = err;
+        } else if (op == "show_ref") {
+            const std::string ref = get(o, "ref");
+            for (auto& c : g_doc.circuit.comps) {
+                if (c.ref != ref) continue;
+                c.show_ref = getb(o, "on", true);
+            }
+            g_doc.dirty = true;
         } else if (op == "mirror") {
             syms::Component* c = nullptr;
             for (auto& cc : g_doc.circuit.comps)

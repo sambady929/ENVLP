@@ -27,6 +27,7 @@ std::string kind_token(Kind k) {
         case Kind::NULLOR: return "NULLOR";
         case Kind::OPAMP: return "OPAMP";
         case Kind::OTA: return "OTA";
+        case Kind::FDOTA: return "FDOTA";
         case Kind::GM: return "GM";
         case Kind::FDOPAMP: return "FDOPAMP";
         case Kind::AMP: return "AMP";
@@ -74,6 +75,7 @@ std::string kind_display(Kind k) {
         case Kind::NULLOR: return "Nullor";
         case Kind::OPAMP: return "Op-amp";
         case Kind::OTA: return "OTA";
+        case Kind::FDOTA: return "Fully differential OTA";
         case Kind::GM: return "Gm";
         case Kind::FDOPAMP: return "Fully differential op-amp";
         case Kind::AMP: return "Amplifier";
@@ -121,6 +123,7 @@ std::string ref_prefix(Kind k) {
         case Kind::NULLOR: return "X";
         case Kind::OPAMP: return "U";
         case Kind::OTA: return "U";
+        case Kind::FDOTA: return "U";
         case Kind::GM: return "A";
         case Kind::FDOPAMP: return "U";
         case Kind::AMP: return "A";
@@ -152,7 +155,7 @@ bool kind_from_token(const std::string& t, Kind& out) {
         Kind::R,    Kind::C,   Kind::L,     Kind::V,  Kind::I,  Kind::E,
         Kind::G,    Kind::NMOS, Kind::PMOS, Kind::NPN, Kind::PNP, Kind::GND,
         Kind::VDD,  Kind::D,   Kind::T,     Kind::K,  Kind::NULLOR,
-        Kind::OPAMP, Kind::OTA, Kind::FDOPAMP, Kind::AMP, Kind::GM,
+        Kind::OPAMP, Kind::OTA, Kind::FDOTA, Kind::FDOPAMP, Kind::AMP, Kind::GM,
         Kind::IS, Kind::SBLK,
         Kind::CCCS, Kind::CCVS,
         Kind::ANNOT_PLUS, Kind::ANNOT_MINUS, Kind::ANNOT_ARROW,
@@ -196,6 +199,7 @@ int pin_count(Kind k) {
         case Kind::OPAMP: return 3;
         case Kind::OTA: return 3;
         case Kind::NULLOR: return 4;
+        case Kind::FDOTA: return 4;
         case Kind::FDOPAMP: return 4;
         default: return 0; // annotations have no pins
     }
@@ -211,6 +215,7 @@ int branch_count(Kind k) {
         case Kind::SBLK:
         case Kind::OPAMP:
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::AMP:
         case Kind::GM:
         case Kind::NULLOR:
@@ -254,6 +259,7 @@ std::vector<std::string> pin_names(Kind k) {
         case Kind::NULLOR: return {"in+", "in-", "out+", "out-"};
         case Kind::OPAMP: return {"in+", "in-", "out"};
         case Kind::OTA: return {"in+", "in-", "out"};
+        case Kind::FDOTA: return {"in+", "in-", "out+", "out-"};
         case Kind::FDOPAMP: return {"in+", "in-", "out+", "out-"};        case Kind::AMP:
         case Kind::GM:
         case Kind::IS:
@@ -381,6 +387,7 @@ const std::vector<ParamDef>& param_defs(Kind k) {
         case Kind::T: return transformer;
         case Kind::OPAMP:
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::FDOPAMP:
         case Kind::AMP:
         case Kind::GM: return opamp;
@@ -408,6 +415,7 @@ UnitClass value_unit_class(Kind k) {
         case Kind::L: return UnitClass::Henry;
         case Kind::G: return UnitClass::Siemens;
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::GM: return UnitClass::Siemens;
         case Kind::V:
         case Kind::VDD: return UnitClass::Volt;
@@ -429,6 +437,7 @@ bool has_value(Kind k) {
         case Kind::L:
         case Kind::OPAMP:
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::FDOPAMP:
         case Kind::AMP:
         case Kind::GM:
@@ -458,6 +467,7 @@ std::string value_label(Kind k) {
         case Kind::CCVS:
             return "Gain";
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::GM:
             return "gm";
         default:
@@ -472,6 +482,7 @@ const char* value_unit(Kind k) {
         case Kind::L: return "H";
         case Kind::G:
         case Kind::OTA:
+        case Kind::FDOTA:
         case Kind::GM: return "S";
         default: return "";
     }

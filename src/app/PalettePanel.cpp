@@ -27,6 +27,7 @@ const CompEntry kComps[] = {
     {"VDD",      Kind::VDD},
     {"OpAmp",    Kind::OPAMP},
     {"OTA",      Kind::OTA},
+    {"FD OTA",   Kind::FDOTA},
     {"FD Amp",   Kind::FDOPAMP},
     {"Amp",      Kind::AMP},
     {"Gm",       Kind::GM},

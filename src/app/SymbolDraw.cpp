@@ -425,6 +425,29 @@ void draw_ota(Ctx& t) {
     draw_tranconductance(t, true);
 }
 
+// Fully differential transconductance block: the OTA trapezoid with two
+// output leads (out- above, out+ below, the standard FD convention).
+void draw_fdota(Ctx& t) {
+    t.w(kWire);
+    t.line(-30, -10, -20, -10);
+    t.line(-30, 10, -20, 10);
+    t.line(20, -10, 30, -10);
+    t.line(20, 10, 30, 10);
+    t.w(kBody);
+    t.polyline({{-20, -35}, {20, -17.5}, {20, 17.5}, {-20, 35}}, true);
+    t.w(kWire);
+    // Input polarity: + on top, - on bottom.
+    t.line(-13, -10, -7, -10);
+    t.line(-10, -13, -10, -7);
+    t.line(-13, 10, -7, 10);
+    // Output polarity: - on top, + on bottom (matches the pin order).
+    t.line(12, -10, 17, -10);
+    t.line(12, 10, 17, 10);
+    t.line(14.5, 7.5, 14.5, 12.5);
+    t.w(kBody);
+    t.text("gm", 0, 0, true);
+}
+
 void draw_gm(Ctx& t) {
     draw_tranconductance(t, false);
 }
@@ -645,6 +668,7 @@ void draw_body(Ctx& t, Kind k) {
     case Kind::NULLOR: draw_nullor(t); break;
     case Kind::OPAMP: draw_opamp(t, false); break;
     case Kind::OTA: draw_ota(t); break;
+    case Kind::FDOTA: draw_fdota(t); break;
     case Kind::FDOPAMP: draw_opamp(t, true); break;
     case Kind::AMP: draw_amp(t); break;
     case Kind::GM: draw_gm(t); break;
@@ -661,7 +685,13 @@ void draw_body(Ctx& t, Kind k) {
 void draw_body_placed(SymbolTarget& target, syms::Kind k, double ox, double oy,
                       int rot, bool flip_h, bool flip_v, Rgb col) {
     target.set_colour(col);
-    Ctx t{&target, ox, oy, rot, flip_h, flip_v, col};
+    // Notation follows the browser's clockwise canvas rotation. The generic
+    // coordinate transform used by the rest of the desktop is counter-
+    // clockwise, so mirror the angle for cosmetic notation only.
+    int effective_rot = rot;
+    if (syms::is_annotation(k))
+        effective_rot = ((360 - ((rot % 360) + 360) % 360) % 360);
+    Ctx t{&target, ox, oy, effective_rot, flip_h, flip_v, col};
     draw_body(t, k);
 }
 
