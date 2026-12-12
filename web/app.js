@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '91';
+const BUILD = '95';
 
 const $ = (id) => document.getElementById(id);
 
@@ -164,45 +164,83 @@ function currentSeries() {
   return { f: f.slice(0, n), mag: mag.slice(0, n), ph: ph.slice(0, n) };
 }
 
+function nicholsWrapPhase(ph) {
+  let p = ((ph % 360) + 360) % 360;
+  if (p > 0) p -= 360;
+  return p;
+}
+
+function nicholsSegments(traces, pts, style) {
+  let seg = [];
+  const flush = () => {
+    if (seg.length > 1) {
+      traces.push(Object.assign({}, style, {
+        x: seg.map((p) => p.x),
+        y: seg.map((p) => p.y),
+        customdata: seg.map((p) => p.cd || null),
+      }));
+    }
+    seg = [];
+  };
+  for (const p of pts) {
+    if (seg.length && Math.abs(p.x - seg[seg.length - 1].x) > 180) flush();
+    seg.push(p);
+  }
+  flush();
+}
+
 function nicholsGrid() {
   const traces = [];
-  const push = (xs, ys) => traces.push({
-    x: xs, y: ys, mode: 'lines', type: 'scatter',
-    line: { color: '#d8dcea', width: 0.8 }, hoverinfo: 'skip',
-    showlegend: false,
-  });
-  for (const mDb of [-12, -6, -3, 0, 3, 6, 12]) {
-    for (let branch = 0; branch < (mDb > 0 ? 2 : 1); branch++) {
-      const m = Math.pow(10, mDb / 20), xs = [], ys = [];
-      for (let k = -180; k <= 0; k++) {
-        const phi = k * Math.PI / 180, cp = Math.cos(phi), sp = Math.sin(phi);
-        let g;
-        if (Math.abs(m - 1) < 1e-9) {
-          if (cp >= -1e-9) continue;
-          g = -1 / (2 * cp);
-        } else {
-          const disc = 1 - m * m * sp * sp;
-          if (disc < 0) continue;
-          const root = m * Math.sqrt(disc);
-          g = (branch === 0 ? (m * m * cp + root) : (m * m * cp - root)) / (1 - m * m);
-        }
-        if (g <= 0) continue;
-        xs.push(k); ys.push(20 * Math.log10(g));
+  const style = {
+    mode: 'lines', type: 'scatter', line: { color: '#d8dcea', width: 0.8 },
+    hoverinfo: 'skip', showlegend: false,
+  };
+  const point = (re, im) => {
+    const mag = Math.hypot(re, im);
+    if (!(mag > 1e-12)) return null;
+    return { x: nicholsWrapPhase(Math.atan2(im, re) * 180 / Math.PI),
+             y: 20 * Math.log10(mag) };
+  };
+  const circle = (cx, cy, r) => {
+    const pts = [];
+    for (let i = 0; i <= 720; i++) {
+      const th = 2 * Math.PI * i / 720;
+      const p = point(cx + r * Math.cos(th), cy + r * Math.sin(th));
+      if (p) pts.push(p);
+    }
+    nicholsSegments(traces, pts, style);
+  };
+
+  // Closed-loop magnitude contours (M circles), including the M = 0 dB line
+  // Re(L) = -1/2.
+  for (const dB of [-20, -12, -6, -3, -1, 0, 1, 3, 6, 12, 20]) {
+    const m = Math.pow(10, dB / 20);
+    if (Math.abs(m - 1) < 1e-9) {
+      const pts = [];
+      for (let i = -80; i <= 80; i++) {
+        const y = i === 0 ? 0 : Math.sign(i) * Math.pow(10, -2 + 4 * Math.abs(i) / 80);
+        const p = point(-0.5, y);
+        if (p) pts.push(p);
       }
-      if (xs.length > 1) push(xs, ys);
+      nicholsSegments(traces, pts, style);
+    } else {
+      const cx = m * m / (1 - m * m);
+      const r = m / Math.abs(1 - m * m);
+      circle(cx, 0, r);
     }
   }
-  for (const alpha of [-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150]) {
-    const ta = Math.tan(alpha * Math.PI / 180), xs = [], ys = [];
-    for (let k = -180; k <= 0; k++) {
-      const phi = k * Math.PI / 180;
-      const den = Math.sin(phi) - ta * Math.cos(phi);
-      if (Math.abs(den) < 1e-9) continue;
-      const g = ta / den;
-      if (g <= 0) continue;
-      xs.push(k); ys.push(20 * Math.log10(g));
+
+  // Closed-loop phase contours (N circles). They pass through 0 and -1.
+  for (const deg of [-150, -120, -90, -60, -30, 30, 60, 90, 120, 150]) {
+    const a = deg * Math.PI / 180;
+    const c = Math.cos(a);
+    let cy = 0, r = 0.5;
+    if (Math.abs(c) > 1e-9) {
+      const t = Math.sin(a) / c;
+      cy = 1 / (2 * t);
+      r = Math.sqrt(0.25 + 1 / (4 * t * t));
     }
-    if (xs.length > 1) push(xs, ys);
+    circle(-0.5, cy, r);
   }
   return traces;
 }
@@ -233,8 +271,11 @@ function figureFor(mode, s) {
     };
   }
   if (mode === 'nichols') {
-    const cd = [], phLo = Math.min(-180, ...s.ph), phHi = Math.max(0, ...s.ph);
-    let mLo = -40, mHi = 20;
+    const pts = [];
+    // A Nichols chart is read around the crossover region. Keep a standard
+    // window instead of letting one very low-gain tail compress the whole
+    // grid into a few pixels.
+    const mLo = -50, mHi = 30;
     for (let i = 0; i < s.f.length; i++) {
       const Lm = Math.pow(10, s.mag[i] / 20);
       const Lr = Lm * Math.cos(s.ph[i] * Math.PI / 180);
@@ -246,18 +287,22 @@ function figureFor(mode, s) {
         gdb = 20 * Math.log10(Math.hypot(gr, gi));
         gph = Math.atan2(gi, gr) * 180 / Math.PI;
       }
-      cd.push([s.f[i], gdb, gph]);
-      mLo = Math.min(mLo, s.mag[i]); mHi = Math.max(mHi, s.mag[i]);
+      pts.push({
+        x: nicholsWrapPhase(s.ph[i]), y: s.mag[i],
+        cd: [s.f[i], gdb, gph],
+      });
     }
+    const curve = [];
+    nicholsSegments(curve, pts, {
+      mode: 'lines', type: 'scatter', name: 'H(jw)',
+      line: { color: '#2b8a3e', width: 2.2 },
+      hovertemplate: 'open loop |H| = %{y:.2f} dB   phase = %{x:.1f} deg<br>closed loop |G| = %{customdata[1]:.2f} dB   phase = %{customdata[2]:.1f} deg<br>f = %{customdata[0]:.4g} Hz<extra></extra>',
+    });
     return {
-      traces: nicholsGrid().concat([{
-        x: s.ph, y: s.mag, customdata: cd, mode: 'lines', type: 'scatter',
-        name: 'H(jw)', line: { color: '#2b8a3e', width: 2.2 },
-        hovertemplate: 'open loop |H| = %{y:.2f} dB   phase = %{x:.1f} deg<br>closed loop |G| = %{customdata[1]:.2f} dB   phase = %{customdata[2]:.1f} deg<br>f = %{customdata[0]:.4g} Hz<extra></extra>',
-      }]),
+      traces: nicholsGrid().concat(curve),
       layout: {
         title: { text: title },
-        xaxis: { title: { text: 'phase [deg]' }, range: [phLo, phHi] },
+        xaxis: { title: { text: 'phase [deg]' }, range: [-360, 0] },
         yaxis: { title: { text: '|H| [dB]' }, range: [mLo, mHi] },
         showlegend: false, margin: { l: 60, r: 20, t: 40, b: 45 },
       },
@@ -348,48 +393,258 @@ function download(name, text, mime) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function pythonSource() {
-  const s = currentSeries();
-  const arr = (v) => 'np.array([' + v.map((x) => (+x).toPrecision(10)).join(', ') + '])';
-  const mode = $('plot-mode').value;
-  const title = last ? last.title : '';
-  const head = '"""ENVLP export: ' + title +
-    '\n\nRequires: pip install plotly numpy\n"""\n' +
-    'import numpy as np\nimport plotly.graph_objects as go\n\n';
-  if (mode === 'nyquist') {
-    const re = [], im = [];
-    for (let i = 0; i < s.f.length; i++) {
-      const m = Math.pow(10, s.mag[i] / 20), r = s.ph[i] * Math.PI / 180;
-      re.push(m * Math.cos(r)); im.push(m * Math.sin(r));
+function pyNum(text) {
+  if (text === null || text === undefined) return null;
+  const m = /^([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*([A-Za-zµμ]*)$/
+    .exec(String(text).trim());
+  if (!m) return null;
+  const mult = {
+    T: 1e12, G: 1e9, Meg: 1e6, meg: 1e6, M: 1e6, k: 1e3, K: 1e3,
+    '': 1, m: 1e-3, u: 1e-6, 'µ': 1e-6, 'μ': 1e-6,
+    n: 1e-9, p: 1e-12, f: 1e-15,
+  };
+  const v = parseFloat(m[1]);
+  if (!isFinite(v)) return null;
+  const suffix = m[2];
+  return v * (Object.prototype.hasOwnProperty.call(mult, suffix) ? mult[suffix] : 1);
+}
+
+function pythonValueMap() {
+  const out = {};
+  const add = (name, text) => {
+    const v = pyNum(text);
+    if (v !== null && isFinite(v)) out[name] = v;
+  };
+  for (const c of (ED.doc && ED.doc.components) || []) {
+    if (c.value) {
+      if (['OPAMP', 'FDOPAMP', 'AMP', 'NULLOR'].includes(c.kind))
+        add('A_' + c.ref, c.value);
+      if (['OTA', 'GM', 'FDOTA'].includes(c.kind))
+        add('gm_' + c.ref, c.value);
+      add(c.ref, c.value);
     }
-    return head + 'f = ' + arr(s.f) + '\nre = ' + arr(re) + '\nim = ' + arr(im) +
-      '\n\nfig = go.Figure()\n' +
-      "fig.add_trace(go.Scatter(x=re, y=im, mode='lines', name='H(jw)'," +
-      " line=dict(color='#c82828', width=2)))\n" +
-      "fig.add_trace(go.Scatter(x=[-1], y=[0], mode='markers', name='-1'," +
-      " marker=dict(color='#c82828', size=9, symbol='x')))\n" +
-      "fig.update_layout(title='" + title + "', xaxis_title='Re'," +
-      " yaxis_title='Im', showlegend=False)\n" +
-      "fig.update_yaxes(scaleanchor='x', scaleratio=1)\nfig.show()\n";
+    if (c.kind === 'V' || c.kind === 'I' || c.kind === 'VDD') {
+      add(c.ref, c.ac);
+      add(c.ref, c.dc);
+    }
+    for (const p of c.params || [])
+      if (p.text) add(p.name + '_' + c.ref, p.text);
   }
-  if (mode === 'nichols') {
-    return head + 'f = ' + arr(s.f) + '\nphase_deg = ' + arr(s.ph) +
-      '\nmag_db = ' + arr(s.mag) + '\n' +
-      'L = 10 ** (mag_db / 20) * np.exp(1j * np.deg2rad(phase_deg))\n' +
-      'G = L / (1 + L)\ncl_db = 20 * np.log10(np.abs(G))\n' +
-      'cl_ph = np.rad2deg(np.angle(G))\n\nfig = go.Figure()\n' +
-      "fig.add_trace(go.Scatter(x=phase_deg, y=mag_db, mode='lines'," +
-      " name='H(jw)', line=dict(color='#2b8a3e', width=2.2)," +
-      ' customdata=np.stack([f, cl_db, cl_ph], axis=-1)))\n' +
-      "fig.update_layout(title='" + title + "', xaxis_title='phase [deg]'," +
-      " yaxis_title='|H| [dB]', showlegend=False)\nfig.show()\n";
+  return out;
+}
+
+function pythonExpression() {
+  if (!last || !last.has_transfer || !last.text) return null;
+  let text = String(last.text).trim();
+  const eq = text.lastIndexOf('=');
+  if (eq >= 0) text = text.slice(eq + 1).trim();
+  text = text.replace(/·/g, '*').replace(/−/g, '-');
+  if (text.includes('^') && !text.includes('**')) text = text.replace(/\^/g, '**');
+  return text || null;
+}
+
+function pythonIdentifiers(expr) {
+  if (!expr) return [];
+  const reserved = new Set([
+    's', 'pi', 'E', 'I', 'sqrt', 'exp', 'sin', 'cos', 'tan', 'log',
+    'Abs', 'arg', 're', 'im', 'conjugate', 'oo', 'nan', 'True', 'False',
+  ]);
+  const ids = [];
+  for (const m of expr.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g))
+    if (!reserved.has(m[0])) ids.push(m[0]);
+  return [...new Set(ids)];
+}
+
+function pyFloat(v) {
+  return Number(v).toPrecision(12);
+}
+
+function pyArray(v) {
+  return '[' + v.map((x) => isFinite(x) ? pyFloat(x) : '0').join(', ') + ']';
+}
+
+function pyString(s) {
+  return JSON.stringify(String(s === undefined || s === null ? '' : s));
+}
+
+function pythonNicholsHelpers() {
+  return [
+    'def _nichols_add(fig, x, y, **kw):',
+    '    xs, ys, last = [], [], None',
+    '    for a, b in zip(x, y):',
+    '        a, b = float(a), float(b)',
+    '        if last is not None and abs(a - last) > 180.0:',
+    '            xs.append(None); ys.append(None)',
+    '        xs.append(a); ys.append(b); last = a',
+    '    if len(xs) > 1:',
+    '        fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", **kw))',
+    '',
+    'def _nichols_grid(fig):',
+    '    style = dict(line=dict(color="#d8dcea", width=0.8), hoverinfo="skip",',
+    '                 showlegend=False)',
+    '    def point(re, im):',
+    '        mag = np.hypot(re, im)',
+    '        if mag <= 1e-12: return None',
+    '        ph = np.rad2deg(np.arctan2(im, re))',
+    '        ph = np.where(np.mod(ph, 360.0) > 0, np.mod(ph, 360.0) - 360.0,',
+    '                      np.mod(ph, 360.0))',
+    '        return float(ph), float(20 * np.log10(mag))',
+    '    def circle(cx, cy, r):',
+    '        pts = [point(cx + r * np.cos(t), cy + r * np.sin(t))',
+    '               for t in np.linspace(0, 2 * np.pi, 721)]',
+    '        pts = [p for p in pts if p is not None]',
+    '        if pts: _nichols_add(fig, [p[0] for p in pts],',
+    '                             [p[1] for p in pts], **style)',
+    '    for db in [-20, -12, -6, -3, -1, 0, 1, 3, 6, 12, 20]:',
+    '        m = 10 ** (db / 20)',
+    '        if abs(m - 1) < 1e-9:',
+    '            ys = np.concatenate([-np.logspace(-2, 2, 81)[::-1], [0],',
+    '                                 np.logspace(-2, 2, 81)])',
+    '            pts = [point(-0.5, y) for y in ys]',
+    '            pts = [p for p in pts if p is not None]',
+    '            if pts: _nichols_add(fig, [p[0] for p in pts],',
+    '                                 [p[1] for p in pts], **style)',
+    '        else:',
+    '            circle(m * m / (1 - m * m), 0, m / abs(1 - m * m))',
+    '    for deg in [-150, -120, -90, -60, -30, 30, 60, 90, 120, 150]:',
+    '        a = np.deg2rad(deg); c = np.cos(a)',
+    '        if abs(c) > 1e-9:',
+    '            t = np.sin(a) / c',
+    '            cy = 1 / (2 * t); r = np.sqrt(0.25 + 1 / (4 * t * t))',
+    '        else:',
+    '            cy, r = 0.0, 0.5',
+    '        circle(-0.5, cy, r)',
+  ];
+}
+
+function pythonSource() {
+  const series = currentSeries();
+  const mode = $('plot-mode').value;
+  const title = (last && last.title) || 'ENVLP';
+  const expr = pythonExpression();
+  const values = pythonValueMap();
+  const ids = pythonIdentifiers(expr);
+  const symbolIds = ids.filter((id) => id !== 's');
+  const fvals = series ? series.f : [];
+  const n = fvals.length || 91;
+  const f0 = fvals.length ? fvals[0] : 1;
+  const f1 = fvals.length ? fvals[fvals.length - 1] : 1e9;
+  const magData = series ? series.mag : [];
+  const phData = series ? series.ph : [];
+  const lines = [];
+
+  lines.push('"""ENVLP export: ' + title + '\n\n' +
+    'Requires: pip install sympy numpy plotly\n' +
+    'The symbolic H(s) is defined below; the numeric values from the\n' +
+    'schematic are applied in Hn. Edit values to experiment.\n"""');
+  lines.push('import sympy as sp');
+  lines.push('import numpy as np');
+  lines.push('import plotly.graph_objects as go');
+  lines.push('from plotly.subplots import make_subplots');
+  lines.push('from sympy import symbols, pi, E, I, sqrt, exp, sin, cos, tan, log, Abs, arg, conjugate, re, im, oo');
+  lines.push('');
+  lines.push('s = symbols("s")');
+  for (const id of symbolIds) lines.push(id + ' = symbols("' + id + '")');
+  lines.push('');
+
+  if (expr) {
+    lines.push('H = ' + expr);
+    lines.push('');
+    lines.push('values = {');
+    for (const id of symbolIds) {
+      if (Object.prototype.hasOwnProperty.call(values, id))
+        lines.push('    ' + id + ': ' + pyFloat(values[id]) + ',');
+    }
+    lines.push('}');
+    lines.push('Hn = H.subs(values)');
+    lines.push('print("H(s) =", H)');
+    lines.push('print("H(s) with numeric values =", Hn)');
+    lines.push('unresolved = Hn.free_symbols - {s}');
+    lines.push('if unresolved:');
+    lines.push('    print("Unresolved symbols (edit values):", unresolved)');
+    lines.push('');
+    lines.push('f = np.logspace(np.log10(' + pyFloat(f0) + '), np.log10(' +
+      pyFloat(f1) + '), ' + n + ')');
+    lines.push('w = 2 * np.pi * f');
+    lines.push('Hv_fallback = 10 ** (np.array(' + pyArray(magData) +
+      ') / 20) * np.exp(1j * np.deg2rad(np.array(' + pyArray(phData) + ')))');
+    lines.push('try:');
+    lines.push('    Hf = sp.lambdify(s, Hn, "numpy")');
+    lines.push('    Hv = np.asarray(Hf(1j * w), dtype=complex)');
+    lines.push('    if Hv.ndim == 0: Hv = np.full(f.shape, Hv, dtype=complex)');
+    lines.push('except Exception as exc:');
+    lines.push('    print("Could not evaluate H(s) numerically:", exc)');
+    lines.push('    Hv = Hv_fallback');
+    lines.push('mag_db = 20 * np.log10(np.maximum(np.abs(Hv), 1e-30))');
+    lines.push('phase_deg = np.rad2deg(np.unwrap(np.angle(Hv)))');
+    lines.push('');
+    lines.push('# Optional: python-control transfer function');
+    lines.push('try:');
+    lines.push('    import control as ctl');
+    lines.push('    num, den = sp.fraction(sp.together(Hn))');
+    lines.push('    num_c = [float(sp.re(c)) for c in sp.Poly(num, s).all_coeffs()]');
+    lines.push('    den_c = [float(sp.re(c)) for c in sp.Poly(den, s).all_coeffs()]');
+    lines.push('    sys = ctl.tf(num_c, den_c)');
+    lines.push('    print("python-control:", sys)');
+    lines.push('except Exception as exc:');
+    lines.push('    print("python-control conversion skipped:", exc)');
+    lines.push('');
+  } else {
+    lines.push('f = np.array(' + pyArray(fvals) + ')');
+    lines.push('mag_db = np.array(' + pyArray(magData) + ')');
+    lines.push('phase_deg = np.array(' + pyArray(phData) + ')');
+    lines.push('Hv = 10 ** (mag_db / 20) * np.exp(1j * np.deg2rad(phase_deg))');
+    lines.push('');
   }
-  return head + 'f = ' + arr(s.f) + '\nmag_db = ' + arr(s.mag) +
-    '\nphase_deg = ' + arr(s.ph) + '\n\nfig = go.Figure()\n' +
-    "fig.add_trace(go.Scatter(x=f, y=mag_db, mode='lines', name='|H| dB'))\n" +
-    "fig.add_trace(go.Scatter(x=f, y=phase_deg, mode='lines', name='phase'))\n" +
-    "fig.update_layout(title='" + title + "', xaxis_type='log'," +
-    ' showlegend=False)\nfig.show()\n';
+
+  if (mode === 'bode') {
+    lines.push('mag_db = 20 * np.log10(np.maximum(np.abs(Hv), 1e-30))');
+    lines.push('phase_deg = np.rad2deg(np.unwrap(np.angle(Hv)))');
+    lines.push('fig = make_subplots(rows=2, cols=1, shared_xaxes=True,');
+    lines.push('                    vertical_spacing=0.08,');
+    lines.push('                    subplot_titles=("Magnitude", "Phase"))');
+    lines.push('fig.add_trace(go.Scatter(x=f, y=mag_db, mode="lines", name="|H| dB",');
+    lines.push('    line=dict(color="#c82828", width=2)), row=1, col=1)');
+    lines.push('fig.add_trace(go.Scatter(x=f, y=phase_deg, mode="lines", name="phase",');
+    lines.push('    line=dict(color="#285ac8", width=2)), row=2, col=1)');
+    lines.push('fig.update_xaxes(type="log", title_text="f [Hz]")');
+    lines.push('fig.update_yaxes(title_text="|H| [dB]", row=1, col=1)');
+    lines.push('fig.update_yaxes(title_text="phase [deg]", row=2, col=1)');
+    lines.push('fig.update_layout(title=' + pyString(title) + ', showlegend=False)');
+    lines.push('fig.show()');
+  } else if (mode === 'nyquist') {
+    lines.push('fig = go.Figure()');
+    lines.push('fig.add_trace(go.Scatter(x=Hv.real, y=Hv.imag, mode="lines",');
+    lines.push('    name="H(jw)", line=dict(color="#c82828", width=2)))');
+    lines.push('fig.add_trace(go.Scatter(x=[-1], y=[0], mode="markers", name="-1",');
+    lines.push('    marker=dict(color="#c82828", size=9, symbol="x")))');
+    lines.push('fig.update_layout(title=' + pyString(title) + ', xaxis_title="Re",');
+    lines.push('    yaxis_title="Im", showlegend=False)');
+    lines.push('fig.update_yaxes(scaleanchor="x", scaleratio=1)');
+    lines.push('fig.show()');
+  } else if (mode === 'nichols') {
+    lines.push('phase_n = np.rad2deg(np.unwrap(np.angle(Hv)))');
+    lines.push('phase_n = np.where(np.mod(phase_n, 360.0) > 0,');
+    lines.push('                     np.mod(phase_n, 360.0) - 360.0, np.mod(phase_n, 360.0))');
+    lines.push('fig = go.Figure()');
+    for (const line of pythonNicholsHelpers()) lines.push(line);
+    lines.push('_nichols_grid(fig)');
+    lines.push('_nichols_add(fig, phase_n, 20 * np.log10(np.maximum(np.abs(Hv), 1e-30)),');
+    lines.push('             name="H(jw)", line=dict(color="#2b8a3e", width=2.2))');
+    lines.push('fig.update_layout(title=' + pyString(title) + ',');
+    lines.push('    xaxis=dict(title="phase [deg]", range=[-360, 0]),');
+    lines.push('    yaxis=dict(title="|H| [dB]", range=[-50, 30]),');
+    lines.push('    showlegend=False)');
+    lines.push('fig.show()');
+  } else {
+    lines.push('fig = go.Figure()');
+    lines.push('fig.add_trace(go.Scatter(x=f, y=mag_db, mode="lines", name="S"))');
+    lines.push('fig.update_layout(title=' + pyString(title) + ',');
+    lines.push('    xaxis=dict(title="f [Hz]", type="log"),');
+    lines.push('    yaxis_title="S [dB]", showlegend=False)');
+    lines.push('fig.show()');
+  }
+  return lines.join('\n') + '\n';
 }
 
 function htmlSource() {

@@ -251,6 +251,17 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
             case Kind::C:
                 gap = 4.0; // horizontal capacitor: clear the tall plates
                 break;
+            case Kind::NULLOR:
+            case Kind::E:
+            case Kind::G:
+            case Kind::CCCS:
+            case Kind::CCVS:
+            case Kind::IS:
+            case Kind::SBLK:
+                // The two-port boxes have a flat top edge; lift the reference
+                // a little more so it does not sit on the outline.
+                gap = 4.0;
+                break;
             default:
                 gap = 1.5;
                 break;

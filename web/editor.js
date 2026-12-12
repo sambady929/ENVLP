@@ -760,8 +760,13 @@ function drawComponents(ctx, doc) {
           }
         } else if (showRef) {
           // A horizontal capacitor's plates are tall, so give the (now larger)
-          // reference a few more pixels of clearance above the body.
-          const refGap = c.kind === 'C' ? 6 : 2;
+          // reference a few more pixels of clearance above the body. The
+          // two-port boxes (nullor through the s block) also need a little
+          // more room so the reference does not sit on the top edge.
+          const boxLabel = c.kind === 'NULLOR' || c.kind === 'E' ||
+            c.kind === 'G' || c.kind === 'CCCS' || c.kind === 'CCVS' ||
+            c.kind === 'IS' || c.kind === 'SBLK';
+          const refGap = c.kind === 'C' ? 6 : (boxLabel ? 5 : 2);
           drawComponentRef(ctx, c, cx, box[1] - refGap, 'center', 'bottom');
         }
         if (value) {
