@@ -40,7 +40,13 @@ namespace syms {
 // ---------------------------------------------------------------------------
 enum class Kind {
     R, C, L, V, I, E, G, NMOS, PMOS, NPN, PNP, GND,
-    VDD, D, T, K, NULLOR, OPAMP, OTA, FDOPAMP, AMP, GM, IS, SBLK, CCCS, CCVS
+    VDD, D, T, K, NULLOR, OPAMP, OTA, FDOPAMP, AMP, GM, IS, SBLK, CCCS, CCVS,
+    // Cosmetic schematic notation. These are drawing-only parts: they have no
+    // pins, take no part in the netlist or the analysis, and exist so a
+    // schematic can be annotated the way an application note is.
+    ANNOT_PLUS, ANNOT_MINUS, ANNOT_ARROW, ANNOT_AND, ANNOT_OR,
+    ANNOT_NOT, ANNOT_NAND, ANNOT_NOR, ANNOT_XOR, ANNOT_ADC, ANNOT_DAC,
+    ANNOT_SWITCH, ANNOT_PIN, ANNOT_TEXT, ANNOT_DOT
 };
 
 std::string kind_token(Kind k);   // "R", "NMOS", ...
@@ -68,6 +74,16 @@ inline bool is_independent_source(Kind k) {
 inline bool is_ground(Kind k) { return k == Kind::GND; }
 inline bool is_supply(Kind k) { return k == Kind::VDD; }
 inline bool has_branch_current(Kind k) { return branch_count(k) > 0; }
+inline bool is_annotation(Kind k) {
+    return k == Kind::ANNOT_PLUS || k == Kind::ANNOT_MINUS ||
+           k == Kind::ANNOT_ARROW || k == Kind::ANNOT_AND ||
+           k == Kind::ANNOT_OR || k == Kind::ANNOT_NOT ||
+           k == Kind::ANNOT_NAND || k == Kind::ANNOT_NOR ||
+           k == Kind::ANNOT_XOR || k == Kind::ANNOT_ADC ||
+           k == Kind::ANNOT_DAC || k == Kind::ANNOT_SWITCH ||
+           k == Kind::ANNOT_PIN || k == Kind::ANNOT_TEXT ||
+           k == Kind::ANNOT_DOT;
+}
 
 // ---------------------------------------------------------------------------
 // Model parameters (transistor parasitics, etc.)
@@ -105,6 +121,14 @@ struct Component {
     Kind kind = Kind::R;
     std::vector<std::string> nodes;      // size == pin_count(kind)
     std::string value_text;              // "10k", "4.7u"; "" => symbolic/unity
+    // Cosmetic text notes (ANNOT_TEXT) and port labels (ANNOT_PIN). The
+    // content lives in value_text, exactly like a passive's value, so it
+    // round-trips through the existing component XML. These style fields are
+    // ignored by the electrical model.
+    int note_font_size = 14;
+    bool note_bold = false;
+    bool note_italic = false;
+    bool note_underline = false;
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps
     // Independent V/I sources carry a DC value and an AC value, used by the
     // large-signal DC analysis and the (superposition) AC analysis respectively.

@@ -2,7 +2,9 @@
 #include "SymbolGeom.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 
 // The symbol artwork, free of any GUI toolkit: the desktop draws it through a
 // wxDC target and the browser build through a path-data target, so there is one
@@ -13,9 +15,10 @@ using syms::Kind;
 
 namespace {
 
-// Stroke weights (the same values as Theme.h).
-constexpr double kWire = 1.6;
-constexpr double kBody = 2.4;
+// Stroke weights (the same values as Theme.h). A touch heavier than the
+// original 1.6/2.4 so the artwork reads like an LT application-note figure.
+constexpr double kWire = 1.8;
+constexpr double kBody = 2.7;
 
 struct Ctx {
     SymbolTarget* t;
@@ -94,7 +97,91 @@ struct Ctx {
         Pt p = P(x, y);
         t->text(s, p.first, p.second, centered);
     }
+    // A cubic Bézier, flattened into short line segments in symbol space and
+    // then transformed. Used by the notation gates, whose reference artwork
+    // is expressed as SVG cubic paths.
+    void cubic(double x0, double y0, double x1, double y1, double x2,
+               double y2, double x3, double y3, int steps = 18) const {
+        double px = x0, py = y0;
+        for (int i = 1; i <= steps; ++i) {
+            double u = 1.0 - double(i) / steps;
+            double s = double(i) / steps;
+            double x = u * u * u * x0 + 3.0 * u * u * s * x1 +
+                       3.0 * u * s * s * x2 + s * s * s * x3;
+            double y = u * u * u * y0 + 3.0 * u * u * s * y1 +
+                       3.0 * u * s * s * y2 + s * s * s * y3;
+            line(px, py, x, y);
+            px = x;
+            py = y;
+        }
+    }
 };
+
+// Minimal SVG path reader for M/L/C/Z, which is all the notation reference
+// paths use. Keeping the source paths verbatim makes it easy to compare the
+// ENVLP gate with the reference drawing.
+void svg_path(Ctx& t, const char* d) {
+    const char* p = d;
+    auto skip = [&]() {
+        while (*p == ' ' || *p == ',' || *p == '\n' || *p == '\r' ||
+               *p == '\t')
+            ++p;
+    };
+    auto number = [&]() -> double {
+        skip();
+        char* end = nullptr;
+        double v = std::strtod(p, &end);
+        if (end == p) {
+            if (*p) ++p;
+            return 0.0;
+        }
+        p = end;
+        return v;
+    };
+    double cx = 0.0, cy = 0.0, sx = 0.0, sy = 0.0;
+    char cmd = 0;
+    while (true) {
+        skip();
+        if (!*p) break;
+        if (std::isalpha(static_cast<unsigned char>(*p))) cmd = *p++;
+        switch (cmd) {
+        case 'M': {
+            cx = number();
+            cy = number();
+            sx = cx;
+            sy = cy;
+            cmd = 'L'; // subsequent coordinate pairs are implicit lineto
+            break;
+        }
+        case 'L': {
+            double x = number(), y = number();
+            t.line(cx, cy, x, y);
+            cx = x;
+            cy = y;
+            break;
+        }
+        case 'C': {
+            double x1 = number(), y1 = number();
+            double x2 = number(), y2 = number();
+            double x3 = number(), y3 = number();
+            t.cubic(cx, cy, x1, y1, x2, y2, x3, y3);
+            cx = x3;
+            cy = y3;
+            break;
+        }
+        case 'Z':
+        case 'z':
+            t.line(cx, cy, sx, sy);
+            cx = sx;
+            cy = sy;
+            cmd = 0;
+            break;
+        default:
+            if (*p) ++p;
+            break;
+        }
+    }
+}
 
 
 // --- passives --------------------------------------------------------------
@@ -363,19 +450,21 @@ void draw_coupling(Ctx& t) {
 
 void draw_transformer(Ctx& t) {
     t.w(kWire);
-    // leads from the pins to the windings
-    t.polyline({{-40, -20}, {-22, -20}, {-22, -16}});
-    t.polyline({{-40, 20}, {-22, 20}, {-22, 16}});
+    // A taller, tighter pair of windings: four full-radius humps meet at the
+    // pin rows, and the two coils sit closer to the core and to each other
+    // than the old wide layout.
+    t.polyline({{-34, -20}, {-17, -20}});
+    t.polyline({{-34, 20}, {-17, 20}});
     for (int i = 0; i < 4; ++i)
-        t.arc(-22, -12 + i * 8, 4, M_PI / 2, 3 * M_PI / 2);
-    t.polyline({{40, -20}, {22, -20}, {22, -16}});
-    t.polyline({{40, 20}, {22, 20}, {22, 16}});
+        t.arc(-17, -15 + i * 10, 5, M_PI / 2, 3 * M_PI / 2);
+    t.polyline({{34, -20}, {17, -20}});
+    t.polyline({{34, 20}, {17, 20}});
     for (int i = 0; i < 4; ++i)
-        t.arc(22, -12 + i * 8, 4, -M_PI / 2, M_PI / 2);
+        t.arc(17, -15 + i * 10, 5, -M_PI / 2, M_PI / 2);
     // core, close to the windings
     t.w(kBody);
-    t.line(-3, -16, -3, 16);
-    t.line(3, -16, 3, 16);
+    t.line(-3, -19, -3, 19);
+    t.line(3, -19, 3, 19);
 }
 
 void draw_nullor(Ctx& t) {
@@ -398,7 +487,144 @@ void draw_nullor(Ctx& t) {
     t.circle(11, 6, 7);
 }
 
+// --- cosmetic notation -----------------------------------------------------
+// Drawing-only parts for annotating a schematic the way a datasheet or an
+// application note does. They have no pins and never enter the netlist.
+// Reference geometry for the notation gates, taken from the analog-canvas
+// symbol definitions (Razavi-derived, reviewed). The coordinates are kept in
+// the reference frame so the shapes match the source drawings closely.
+constexpr const char* kAndPath = R"SVG(M -0.938181 -15.077165 C -0.938181 -15.077165 -0.938181 -15.077165 -0.781236 -15.077165 C -0.626035 -15.077165 -0.312146 -15.077165 -0.156945 -15.0388 C 0 -14.998692 0 -14.998692 0.676607 -14.895806 C 1.353213 -14.791176 2.70817 -14.58366 3.918389 -14.231406 C 5.130352 -13.879152 6.197576 -13.385648 7.357224 -12.590461 C 8.515128 -11.797018 9.765455 -10.701892 10.72805 -9.556195 C 11.692388 -8.410498 12.368995 -7.21423 12.8904 -5.988316 C 13.411806 -4.764147 13.776267 -3.515564 13.971576 -2.212922 C 14.166885 -0.912024 14.193042 0.442933 14.062255 1.707211 C 13.931468 2.969745 13.645479 4.141599 13.111867 5.43029 C 12.578255 6.718982 11.797018 8.126253 10.898945 9.284157 C 10.000872 10.443805 8.984218 11.354085 8.150667 12.030691 C 7.317116 12.709042 6.666667 13.153719 5.97611 13.502485 C 5.285553 13.854739 4.556631 14.116314 3.906182 14.323829 C 3.253989 14.533089 2.682013 14.690034 2.174558 14.777226 C 1.665359 14.869649 1.22417 14.89755 0.767286 14.909757 C 0.312146 14.921964 -0.156945 14.921964 -0.650449 14.921964 C -1.145697 14.921964 -1.667102 14.921964 -1.926933 14.921964 C -2.110036 14.921964 -2.110036 14.921964 -2.110036 14.921964 L -20 14.921964 L -20 -15.077165 Z)SVG";
+
+constexpr const char* kOrPath = R"SVG(M 15.757259 0.002616 C 15.757259 0.002616 15.757259 0.002616 13.373442 2.213794 C 10.989624 4.426715 6.22199 8.849071 0.263319 11.829279 C -5.697096 14.809486 -12.850292 16.345802 -16.425146 17.114831 C -20 17.882117 -20 17.882117 -20 17.882117 C -20 17.882117 -20 17.882117 -18.139332 14.786817 C -16.275176 11.689772 -12.550353 5.497428 -12.550353 -0.438574 C -12.550353 -6.374575 -16.275176 -12.055977 -18.139332 -14.896678 C -20 -17.735635 -20 -17.735635 -20 -17.735635 C -20 -17.735635 -20 -17.735635 -16.425146 -16.991019 C -12.850292 -16.246403 -5.697096 -14.757172 0.263319 -11.799634 C 6.22199 -8.84384 10.989624 -4.41974 13.373442 -2.208562 C 15.757259 0.002616 15.757259 0.002616 15.757259 0.002616)SVG";
+
+constexpr const char* kXorPath = R"SVG(M 22.287907 0.002616 C 22.287907 0.002616 22.287907 0.002616 19.90409 2.213794 C 17.520272 4.424972 12.752638 8.849071 6.792223 11.829279 C 0.833552 14.807743 -6.3179 16.344058 -9.894498 17.113087 C -13.471096 17.880373 -13.471096 17.880373 -13.471096 17.880373 C -13.471096 17.880373 -13.471096 17.880373 -11.608684 14.785073 C -9.746272 11.689772 -6.021449 5.497428 -6.021449 -0.440317 C -6.021449 -6.376319 -9.746272 -12.057721 -11.608684 -14.896678 C -13.471096 -17.737379 -13.471096 -17.737379 -13.471096 -17.737379 C -13.471096 -17.737379 -13.471096 -17.737379 -9.894498 -16.992763 C -6.3179 -16.248147 0.833552 -14.757172 6.792223 -11.801378 C 12.752638 -8.84384 17.520272 -4.421484 19.90409 -2.210306 C 22.287907 0.002616 22.287907 0.002616 22.287907 0.002616)SVG";
+
+constexpr const char* kXorInputPath = R"SVG(M -20 -17.735635 C -20 -17.735635 -20 -17.735635 -18.177696 -14.910629 C -16.353649 -12.083878 -12.709041 -6.432121 -12.695091 -0.482169 C -12.682884 5.467783 -16.303077 11.717674 -18.11143 14.842619 C -19.921527 17.969309 -19.921527 17.969309 -19.921527 17.969309)SVG";
+
+constexpr const char* kNotPath = R"SVG(M 3.750981 0 L -20 -15.000436 L -20 13.748365 L 3.750981 0)SVG";
+
+void draw_annotation(Ctx& t, Kind k) {
+    t.w(kBody);
+    switch (k) {
+    case Kind::ANNOT_PLUS:
+        // A notation mark, not a terminal: keep it small enough to sit
+        // comfortably beside a node or a component without reading as a pin.
+        t.line(-6, 0, 6, 0);
+        t.line(0, -6, 0, 6);
+        break;
+    case Kind::ANNOT_MINUS:
+        t.line(-6, 0, 6, 0);
+        break;
+    case Kind::ANNOT_ARROW:
+        t.line(-20, 0, 12, 0);
+        t.arrow(-4, 0, 20, 0, 9);
+        break;
+    case Kind::ANNOT_AND:
+    case Kind::ANNOT_NAND: {
+        t.w(kWire);
+        t.line(-30, -10, -20, -10);
+        t.line(-30, 10, -20, 10);
+        t.w(kBody);
+        svg_path(t, kAndPath);
+        if (k == Kind::ANNOT_NAND) {
+            t.circle(19.653, 0.010, 3.375);
+            t.w(kWire);
+            t.line(23.028, 0, 30, 0);
+        } else {
+            t.w(kWire);
+            t.line(14.688, 0, 20, 0);
+        }
+        break;
+    }
+    case Kind::ANNOT_OR:
+    case Kind::ANNOT_NOR: {
+        t.w(kWire);
+        t.line(-30, -10, -15.436, -10);
+        t.line(-30, 10, -15.749, 10);
+        t.w(kBody);
+        svg_path(t, kOrPath);
+        if (k == Kind::ANNOT_NOR) {
+            t.circle(19.963, -0.121, 3.374);
+            t.w(kWire);
+            t.line(23.338, 0, 30, 0);
+        } else {
+            t.w(kWire);
+            t.line(15.757, 0, 20, 0);
+        }
+        break;
+    }
+    case Kind::ANNOT_XOR: {
+        t.w(kWire);
+        t.line(-30, -10, -15.769, -10);
+        t.line(-30, 10, -15.456, 10);
+        t.w(kBody);
+        svg_path(t, kXorPath);
+        svg_path(t, kXorInputPath);
+        t.w(kWire);
+        t.line(22.288, 0, 30, 0);
+        break;
+    }
+    case Kind::ANNOT_NOT:
+        t.w(kWire);
+        t.line(-30, 0, -20, 0);
+        t.w(kBody);
+        svg_path(t, kNotPath);
+        t.circle(7.522, 0.010, 3.750);
+        t.w(kWire);
+        t.line(11.272, 0, 20, 0);
+        break;
+    case Kind::ANNOT_ADC:
+    case Kind::ANNOT_DAC: {
+        bool adc = k == Kind::ANNOT_ADC;
+        t.w(kWire);
+        t.line(adc ? -50 : -40, 0, adc ? -40 : -30, 0);
+        t.w(kBody);
+        if (adc)
+            t.polyline({{30, -20}, {-20, -20}, {-40, 0}, {-20, 20},
+                        {30, 20}}, true);
+        else
+            t.polyline({{-30, -20}, {20, -20}, {40, 0}, {20, 20},
+                        {-30, 20}}, true);
+        t.w(kWire);
+        t.line(adc ? 30 : 40, 0, adc ? 40 : 50, 0);
+        t.w(kBody);
+        t.text(adc ? "ADC" : "DAC", 0, 0, true);
+        break;
+    }
+    case Kind::ANNOT_SWITCH:
+        t.line(-20, 0, -9, 0);
+        t.circle(-6.5, 0, 2.5);
+        t.line(-4, 0, 11, -9);
+        t.circle(13.5, 0, 2.5);
+        t.line(16, 0, 20, 0);
+        break;
+    case Kind::ANNOT_PIN:
+        t.circle(0, -7, 5);
+        t.line(0, -2, 0, 16);
+        break;
+    case Kind::ANNOT_TEXT:
+        // The content is drawn per component by the label renderer; the
+        // palette supplies its own "T" preview swatch.
+        break;
+    case Kind::ANNOT_DOT: {
+        std::vector<Pt> pts;
+        for (int i = 0; i <= 16; ++i) {
+            double a = 2.0 * M_PI * i / 16;
+            pts.push_back({4.5 * std::cos(a), 4.5 * std::sin(a)});
+        }
+        t.fillpoly(pts);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
 void draw_body(Ctx& t, Kind k) {
+    if (syms::is_annotation(k)) {
+        draw_annotation(t, k);
+        return;
+    }
     switch (k) {
     case Kind::R: draw_resistor(t); break;
     case Kind::C: draw_capacitor(t); break;
@@ -426,6 +652,7 @@ void draw_body(Ctx& t, Kind k) {
     case Kind::SBLK: draw_ratio(t, "s"); break;
     case Kind::T: draw_transformer(t); break;
     case Kind::K: draw_coupling(t); break;
+    default: break; // annotations are handled above
     }
 }
 

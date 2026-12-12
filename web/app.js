@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '73';
+const BUILD = '84';
 
 const $ = (id) => document.getElementById(id);
 
@@ -413,10 +413,10 @@ function bindPanel() {
   $('save-html').addEventListener('click', () => download('plot.html', htmlSource(), 'text/html'));
   $('save-py').addEventListener('click', () => download('plot.py', pythonSource(), 'text/x-python'));
 
-  document.querySelectorAll('.tabs button').forEach((b) => {
+  document.querySelectorAll('.results .tabs button').forEach((b) => {
     b.addEventListener('click', () => {
-      document.querySelectorAll('.tabs button').forEach((x) => x.classList.remove('active'));
-      document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
+      document.querySelectorAll('.results .tabs button').forEach((x) => x.classList.remove('active'));
+      document.querySelectorAll('.results .tab').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
       $('tab-' + b.dataset.tab).classList.add('active');
       if (b.dataset.tab === 'plot' && last) window.dispatchEvent(new Event('resize'));

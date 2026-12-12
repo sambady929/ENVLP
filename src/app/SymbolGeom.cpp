@@ -55,7 +55,7 @@ std::vector<Pt> pin_offsets(Kind k) {
         return {{0, 0}};
     case Kind::T:
         // p+ , p- , s+ , s-
-        return {{-40, -20}, {-40, 20}, {40, -20}, {40, 20}};
+        return {{-34, -20}, {-34, 20}, {34, -20}, {34, 20}};
     case Kind::OPAMP:
         // in+ , in- , out. The inputs sit at +/-10 (one grid step) so a
         // grid-placed op-amp lands its pins on the grid too.
@@ -77,6 +77,8 @@ std::vector<Pt> pin_offsets(Kind k) {
         return {{-40, -10}, {-40, 10}, {34, 10}, {34, -10}};
     case Kind::K:
         return {};
+    default:
+        return {}; // annotations have no pins
     }
     return {};
 }
@@ -205,17 +207,89 @@ LocalBox body_local_box(Kind k) {
     case Kind::GM: return {-20, -35, 30, 35};
     case Kind::IS: return {-16, -16, 16, 16};
     case Kind::SBLK: return {-16, -16, 16, 16};
-    case Kind::T: return {-40, -22, 40, 22};
+    case Kind::T: return {-34, -22, 34, 22};
     case Kind::K: return {-8, -8, 8, 8};
     case Kind::GND: return {-12, 0, 12, 21};
     case Kind::VDD: return {-13, -15, 13, 0};
+    // Cosmetic notation. These boxes only drive hit-testing and the palette
+    // swatch; the artwork itself is in SymbolDraw.
+    case Kind::ANNOT_PLUS:
+    case Kind::ANNOT_MINUS: return {-8, -8, 8, 8};
+    case Kind::ANNOT_ARROW: return {-20, -12, 20, 12};
+    case Kind::ANNOT_AND: return {-31, -17, 21, 17};
+    case Kind::ANNOT_NAND: return {-31, -17, 31, 17};
+    case Kind::ANNOT_OR: return {-31, -19, 21, 19};
+    case Kind::ANNOT_NOR: return {-31, -19, 31, 19};
+    case Kind::ANNOT_XOR: return {-31, -19, 31, 19};
+    case Kind::ANNOT_NOT: return {-31, -17, 21, 17};
+    case Kind::ANNOT_ADC: return {-52, -22, 42, 22};
+    case Kind::ANNOT_DAC: return {-42, -22, 52, 22};
+    case Kind::ANNOT_SWITCH: return {-20, -12, 20, 12};
+    case Kind::ANNOT_PIN: return {-8, -8, 8, 18};
+    case Kind::ANNOT_TEXT: return {-12, -10, 12, 10};
+    case Kind::ANNOT_DOT: return {-6, -6, 6, 6};
     }
     return {0, 0, 0, 0};
+}
+
+// The text/port notations have content-dependent bounds: the glyph alone is
+// not enough, because a long note or port name is still part of the object.
+void note_world_box(const syms::Component& c, const Placement& pl,
+                    double pad, double& x0, double& y0, double& x1,
+                    double& y1) {
+    const double fs = std::max(6, std::min(72, c.note_font_size));
+    const double len = double(std::max<size_t>(1, c.value_text.size()));
+    const double text_w = std::max(20.0, 0.62 * fs * len);
+    if (c.kind == Kind::ANNOT_TEXT) {
+        x0 = pl.x - text_w / 2.0;
+        x1 = pl.x + text_w / 2.0;
+        y0 = pl.y - fs * 0.7;
+        y1 = pl.y + fs * 0.7;
+    } else { // ANNOT_PIN: glyph at the origin, label beside its circle
+        // The circle is local (0,-7). Rotation/flip moves it, but the port
+        // text is always drawn horizontally beside the rotated circle. The
+        // web canvas and the desktop use opposite rotation signs, so include
+        // both possible text positions in the hit box.
+        x0 = pl.x - 20.0;
+        x1 = pl.x + 20.0;
+        y0 = pl.y - 20.0;
+        y1 = pl.y + 20.0;
+        auto add_text = [&](Pt circle, Pt stem) {
+            const double circle_x = pl.x + circle.first;
+            const double circle_y = pl.y + circle.second;
+            const double stem_x = pl.x + stem.first;
+            const bool right = !(stem_x > circle_x + 0.01);
+            const double tx = right ? circle_x + 9.0 : circle_x - 9.0;
+            x0 = std::min(x0, right ? tx : tx - text_w);
+            x1 = std::max(x1, right ? tx + text_w : tx);
+            y0 = std::min(y0, circle_y - fs * 0.7);
+            y1 = std::max(y1, circle_y + fs * 0.7);
+        };
+        add_text(transform_pt({0.0, -7.0}, pl),
+                 transform_pt({0.0, 16.0}, pl));
+        auto canvas_pt = [&](Pt p) {
+            if (pl.flip_h) p.first = -p.first;
+            if (pl.flip_v) p.second = -p.second;
+            const double a = pl.rot * M_PI / 180.0;
+            const double c = std::cos(a), s = std::sin(a);
+            return Pt{p.first * c - p.second * s,
+                      p.first * s + p.second * c};
+        };
+        add_text(canvas_pt({0.0, -7.0}), canvas_pt({0.0, 16.0}));
+    }
+    x0 -= pad;
+    y0 -= pad;
+    x1 += pad;
+    y1 += pad;
 }
 } // namespace
 
 void symbol_bbox(const syms::Component& c, const Placement& pl, double& x0,
                  double& y0, double& x1, double& y1, double pad) {
+    if (c.kind == Kind::ANNOT_TEXT || c.kind == Kind::ANNOT_PIN) {
+        note_world_box(c, pl, pad, x0, y0, x1, y1);
+        return;
+    }
     auto offs = pin_offsets(c.kind);
     x0 = y0 = 1e18;
     x1 = y1 = -1e18;
@@ -247,6 +321,10 @@ void symbol_bbox(const syms::Component& c, const Placement& pl, double& x0,
 void symbol_body_bbox(const syms::Component& c, const Placement& pl,
                       double& x0, double& y0, double& x1, double& y1,
                       double pad) {
+    if (c.kind == Kind::ANNOT_TEXT || c.kind == Kind::ANNOT_PIN) {
+        note_world_box(c, pl, pad, x0, y0, x1, y1);
+        return;
+    }
     LocalBox lb = body_local_box(c.kind);
     double bx0 = 1e18, by0 = 1e18, bx1 = -1e18, by1 = -1e18;
     auto acc = [&](Pt w) {

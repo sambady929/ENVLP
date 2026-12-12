@@ -91,6 +91,10 @@ std::string Document::add(const syms::Component& c, double x, double y) {
             case syms::Kind::R: nc.value_text = "1k"; break;
             case syms::Kind::C: nc.value_text = "1p"; break;
             case syms::Kind::L: nc.value_text = "1n"; break;
+            // Notation with content: give a placed instance something
+            // visible (and selectable) until the user edits it.
+            case syms::Kind::ANNOT_TEXT: nc.value_text = "Text"; break;
+            case syms::Kind::ANNOT_PIN: nc.value_text = "PORT"; break;
             default: break;
         }
     }
@@ -2307,8 +2311,14 @@ std::string Document::serialize() const {
         const auto& c = circuit.comps[ci];
         o << "      <component id=\"" << xml_escape(c.ref) << "\" kind=\""
           << xml_escape(syms::kind_token(c.kind)) << "\" value=\""
-          << xml_escape(c.value_text) << "\" size-db=\"" << c.size_db
-          << "\">\n";
+          << xml_escape(c.value_text) << "\" size-db=\"" << c.size_db << "\"";
+        if (c.kind == syms::Kind::ANNOT_TEXT || c.kind == syms::Kind::ANNOT_PIN) {
+            o << " font-size=\"" << c.note_font_size << "\""
+              << " bold=\"" << xml_bool(c.note_bold) << "\""
+              << " italic=\"" << xml_bool(c.note_italic) << "\""
+              << " underline=\"" << xml_bool(c.note_underline) << "\"";
+        }
+        o << ">\n";
         auto pn = syms::pin_names(c.kind);
         for (size_t pi = 0; pi < pn.size(); ++pi)
             o << "        <pin name=\"" << xml_escape(pn[pi])
@@ -2657,6 +2667,10 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.kind = kind;
             c.value_text = x.attr("value");
             c.size_db = int(node_num(x, "size-db", 0.0));
+            c.note_font_size = int(node_num(x, "font-size", 14.0));
+            c.note_bold = parse_bool(x.attr("bold", "false"), false);
+            c.note_italic = parse_bool(x.attr("italic", "false"), false);
+            c.note_underline = parse_bool(x.attr("underline", "false"), false);
             c.nodes.assign(syms::pin_count(kind), "");
             for (const auto& ch : x.children) {
                 if (ch.name == "pin") {

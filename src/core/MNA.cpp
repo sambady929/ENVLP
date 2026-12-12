@@ -1291,6 +1291,10 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
             }
             break;
         }
+        default:
+            // Drawing-only annotations (and any future non-electrical kind)
+            // have no MNA stamp.
+            break;
         }
     }
 

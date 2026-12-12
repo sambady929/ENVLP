@@ -34,6 +34,21 @@ std::string kind_token(Kind k) {
         case Kind::SBLK: return "SBLK";
         case Kind::CCCS: return "CCCS";
         case Kind::CCVS: return "CCVS";
+        case Kind::ANNOT_PLUS: return "APLUS";
+        case Kind::ANNOT_MINUS: return "AMINUS";
+        case Kind::ANNOT_ARROW: return "AARROW";
+        case Kind::ANNOT_AND: return "AAND";
+        case Kind::ANNOT_OR: return "AOR";
+        case Kind::ANNOT_NOT: return "ANOTG";
+        case Kind::ANNOT_NAND: return "ANAND";
+        case Kind::ANNOT_NOR: return "ANOR";
+        case Kind::ANNOT_XOR: return "AXOR";
+        case Kind::ANNOT_ADC: return "AADC";
+        case Kind::ANNOT_DAC: return "ADAC";
+        case Kind::ANNOT_SWITCH: return "ASW";
+        case Kind::ANNOT_PIN: return "APIN";
+        case Kind::ANNOT_TEXT: return "ATEXT";
+        case Kind::ANNOT_DOT: return "ADOT";
     }
     return "?";
 }
@@ -66,6 +81,21 @@ std::string kind_display(Kind k) {
         case Kind::SBLK: return "s block";
         case Kind::CCCS: return "CCCS";
         case Kind::CCVS: return "CCVS";
+        case Kind::ANNOT_PLUS: return "+";
+        case Kind::ANNOT_MINUS: return "−";
+        case Kind::ANNOT_ARROW: return "Arrow";
+        case Kind::ANNOT_AND: return "AND gate";
+        case Kind::ANNOT_OR: return "OR gate";
+        case Kind::ANNOT_NOT: return "NOT gate";
+        case Kind::ANNOT_NAND: return "NAND gate";
+        case Kind::ANNOT_NOR: return "NOR gate";
+        case Kind::ANNOT_XOR: return "XOR gate";
+        case Kind::ANNOT_ADC: return "ADC";
+        case Kind::ANNOT_DAC: return "DAC";
+        case Kind::ANNOT_SWITCH: return "Switch";
+        case Kind::ANNOT_PIN: return "Pin";
+        case Kind::ANNOT_TEXT: return "Text";
+        case Kind::ANNOT_DOT: return "Dot";
     }
     return "?";
 }
@@ -98,6 +128,21 @@ std::string ref_prefix(Kind k) {
         case Kind::SBLK: return "S";
         case Kind::CCCS: return "F";
         case Kind::CCVS: return "H";
+        case Kind::ANNOT_PLUS:
+        case Kind::ANNOT_MINUS:
+        case Kind::ANNOT_ARROW:
+        case Kind::ANNOT_AND:
+        case Kind::ANNOT_OR:
+        case Kind::ANNOT_NOT:
+        case Kind::ANNOT_NAND:
+        case Kind::ANNOT_NOR:
+        case Kind::ANNOT_XOR:
+        case Kind::ANNOT_ADC:
+        case Kind::ANNOT_DAC:
+        case Kind::ANNOT_SWITCH:
+        case Kind::ANNOT_PIN:
+        case Kind::ANNOT_TEXT:
+        case Kind::ANNOT_DOT: return "A";
     }
     return "X";
 }
@@ -109,7 +154,12 @@ bool kind_from_token(const std::string& t, Kind& out) {
         Kind::VDD,  Kind::D,   Kind::T,     Kind::K,  Kind::NULLOR,
         Kind::OPAMP, Kind::OTA, Kind::FDOPAMP, Kind::AMP, Kind::GM,
         Kind::IS, Kind::SBLK,
-        Kind::CCCS, Kind::CCVS};
+        Kind::CCCS, Kind::CCVS,
+        Kind::ANNOT_PLUS, Kind::ANNOT_MINUS, Kind::ANNOT_ARROW,
+        Kind::ANNOT_AND, Kind::ANNOT_OR, Kind::ANNOT_NOT,
+        Kind::ANNOT_NAND, Kind::ANNOT_NOR, Kind::ANNOT_XOR,
+        Kind::ANNOT_ADC, Kind::ANNOT_DAC, Kind::ANNOT_SWITCH,
+        Kind::ANNOT_PIN, Kind::ANNOT_TEXT, Kind::ANNOT_DOT};
     for (Kind k : all) {
         if (kind_token(k) == t) {
             out = k;
@@ -147,8 +197,8 @@ int pin_count(Kind k) {
         case Kind::OTA: return 3;
         case Kind::NULLOR: return 4;
         case Kind::FDOPAMP: return 4;
+        default: return 0; // annotations have no pins
     }
-    return 0;
 }
 
 int branch_count(Kind k) {
@@ -208,8 +258,8 @@ std::vector<std::string> pin_names(Kind k) {
         case Kind::GM:
         case Kind::IS:
         case Kind::SBLK: return {"in", "out"};
+        default: return {}; // annotations have no pins
     }
-    return {};
 }
 
 const std::vector<ParamDef>& param_defs(Kind k) {

@@ -217,6 +217,12 @@ std::string geometry() {
         js << ",\"flip_h\":" << (pl.flip_h ? "true" : "false");
         js << ",\"flip_v\":" << (pl.flip_v ? "true" : "false");
         js << ",\"value\":" << q(c.value_text);
+        // Cosmetic text/port notes carry their content in `value` and their
+        // presentation in these fields. They are ignored by the analysis.
+        js << ",\"font_size\":" << c.note_font_size;
+        js << ",\"bold\":" << (c.note_bold ? "true" : "false");
+        js << ",\"italic\":" << (c.note_italic ? "true" : "false");
+        js << ",\"underline\":" << (c.note_underline ? "true" : "false");
         // The editor only offers a value field where one is meaningful; the
         // label and unit come from the same core helpers as the desktop app.
         js << ",\"has_value\":" << (syms::has_value(c.kind) ? "true" : "false");
@@ -259,6 +265,12 @@ std::string geometry() {
         envlp::symbol_bbox(c, pl, x0, y0, x1, y1, 0.0);
         js << ",\"bbox\":[" << num(x0) << "," << num(y0) << "," << num(x1) << ","
            << num(y1) << "]";
+        // The artwork-only box, used to hug the reference/value text to the
+        // symbol instead of the tips of its (sometimes long) leads.
+        envlp::symbol_body_bbox(c, pl, x0, y0, x1, y1, 0.0);
+        js << ",\"body\":[" << num(x0) << "," << num(y0) << "," << num(x1) << ","
+           << num(y1) << "]";
+        js << ",\"note\":" << (syms::is_annotation(c.kind) ? "true" : "false");
         js << ",\"pins\":[";
         for (int pi = 0; pi < syms::pin_count(c.kind); ++pi) {
             envlp::Pt w = envlp::pin_world(c, pl, pi);
@@ -365,6 +377,15 @@ const char* envlp_doc_palette() {
     std::ostringstream js;
     js << "{\"ok\":true,\"kinds\":[";
     bool first = true;
+    auto emit = [&](syms::Kind k, const char* group) {
+        if (!first) js << ",";
+        first = false;
+        js << "{\"token\":" << q(syms::kind_token(k)) << ",\"label\":"
+           << q(syms::kind_display(k)) << ",\"prefix\":"
+           << q(syms::ref_prefix(k)) << ",\"pins\":" << syms::pin_count(k)
+           << ",\"group\":" << q(group) << "}";
+    };
+    // Electrical parts, in the order the palette has always shown them.
     for (syms::Kind k : {syms::Kind::R, syms::Kind::C, syms::Kind::L,
                          syms::Kind::V, syms::Kind::I, syms::Kind::D,
                          syms::Kind::NMOS, syms::Kind::PMOS, syms::Kind::NPN,
@@ -374,13 +395,18 @@ const char* envlp_doc_palette() {
                          syms::Kind::T, syms::Kind::K, syms::Kind::NULLOR,
                          syms::Kind::E, syms::Kind::G,
                          syms::Kind::CCCS, syms::Kind::CCVS,
-                         syms::Kind::IS, syms::Kind::SBLK}) {
-        if (!first) js << ",";
-        first = false;
-        js << "{\"token\":" << q(syms::kind_token(k)) << ",\"label\":"
-           << q(syms::kind_display(k)) << ",\"prefix\":"
-           << q(syms::ref_prefix(k)) << ",\"pins\":" << syms::pin_count(k) << "}";
-    }
+                         syms::Kind::IS, syms::Kind::SBLK})
+        emit(k, "part");
+    // Drawing/cosmetic notation: no pins, no netlist, no analysis.
+    for (syms::Kind k : {syms::Kind::ANNOT_PLUS, syms::Kind::ANNOT_MINUS,
+                         syms::Kind::ANNOT_ARROW, syms::Kind::ANNOT_AND,
+                         syms::Kind::ANNOT_OR, syms::Kind::ANNOT_NOT,
+                         syms::Kind::ANNOT_NAND, syms::Kind::ANNOT_NOR,
+                         syms::Kind::ANNOT_XOR, syms::Kind::ANNOT_ADC,
+                         syms::Kind::ANNOT_DAC, syms::Kind::ANNOT_SWITCH,
+                         syms::Kind::ANNOT_PIN, syms::Kind::ANNOT_TEXT,
+                         syms::Kind::ANNOT_DOT})
+        emit(k, "note");
     js << "]}";
     return dup(js.str());
 }
@@ -690,6 +716,24 @@ const char* envlp_doc_set(const char* ops_json) {
             for (auto& c : g_doc.circuit.comps) {
                 if (c.ref != ref) continue;
                 c.param_on[get(o, "name")] = getb(o, "on", true);
+            }
+            g_doc.dirty = true;
+        } else if (op == "note") {
+            // Presentation of a cosmetic text note or port label.
+            const std::string ref = get(o, "ref");
+            const std::string field = get(o, "field");
+            for (auto& c : g_doc.circuit.comps) {
+                if (c.ref != ref) continue;
+                if (field == "font_size") {
+                    long n = std::lround(getn(o, "value", c.note_font_size));
+                    c.note_font_size = int(std::max(6L, std::min(72L, n)));
+                } else if (field == "bold") {
+                    c.note_bold = getb(o, "value", false);
+                } else if (field == "italic") {
+                    c.note_italic = getb(o, "value", false);
+                } else if (field == "underline") {
+                    c.note_underline = getb(o, "value", false);
+                }
             }
             g_doc.dirty = true;
         } else if (op == "copy") {

@@ -72,6 +72,68 @@ struct WxTarget : SymbolTarget {
     }
 };
 
+// Cosmetic text notes and port labels: the content is per component, unlike
+// the fixed gate artwork, so it is drawn here rather than in SymbolDraw.
+void draw_note_text(wxDC& dc, const syms::Component& c, const Placement& pl,
+                    const wxColour& ink) {
+    const wxString text = wxString::FromUTF8(c.value_text);
+    if (text.empty()) return;
+    wxFont base = dc.GetFont();
+    wxFont f = base;
+    const int size = std::max(6, std::min(72, c.note_font_size));
+    f.SetPointSize(size);
+    f.SetWeight(c.note_bold ? wxFONTWEIGHT_BOLD : wxFONTWEIGHT_NORMAL);
+    f.SetStyle(c.note_italic ? wxFONTSTYLE_ITALIC : wxFONTSTYLE_NORMAL);
+    f.SetUnderlined(false);
+    dc.SetFont(f);
+    dc.SetTextForeground(ink);
+    wxSize ts = dc.GetTextExtent(text);
+    const int x = int(pl.x - ts.x / 2.0);
+    const int y = int(pl.y - ts.y / 2.0);
+    dc.DrawText(text, x, y);
+    if (c.note_underline) {
+        dc.SetPen(wxPen(ink, 1));
+        const int uy = y + ts.y - 1;
+        dc.DrawLine(x, uy, x + ts.x, uy);
+    }
+    dc.SetFont(base);
+}
+
+void draw_pin_label(wxDC& dc, const syms::Component& c, const Placement& pl,
+                    const wxColour& ink) {
+    const wxString text = wxString::FromUTF8(c.value_text);
+    if (text.empty()) return;
+    wxFont base = dc.GetFont();
+    wxFont f = base;
+    const int size = std::max(6, std::min(72, c.note_font_size));
+    f.SetPointSize(size);
+    f.SetWeight(c.note_bold ? wxFONTWEIGHT_BOLD : wxFONTWEIGHT_NORMAL);
+    f.SetStyle(c.note_italic ? wxFONTSTYLE_ITALIC : wxFONTSTYLE_NORMAL);
+    f.SetUnderlined(false);
+    dc.SetFont(f);
+    dc.SetTextForeground(ink);
+    wxSize ts = dc.GetTextExtent(text);
+    // The circle is local (0,-7); follow it under rotation/flip, but keep the
+    // port name horizontal and lateral to it. Clear the stem when it points
+    // towards the label.
+    Pt rc = transform_pt({0.0, -7.0}, pl);
+    Pt rs = transform_pt({0.0, 16.0}, pl);
+    const double circle_x = pl.x + rc.first;
+    const double circle_y = pl.y + rc.second;
+    const double stem_x = pl.x + rs.first;
+    const bool right = !(stem_x > circle_x + 0.01);
+    const int x = right ? int(circle_x + 9.0)
+                        : int(circle_x - 9.0 - ts.x);
+    const int y = int(circle_y - ts.y / 2.0);
+    dc.DrawText(text, x, y);
+    if (c.note_underline) {
+        dc.SetPen(wxPen(ink, 1));
+        const int uy = y + ts.y - 1;
+        dc.DrawLine(x, uy, x + ts.x, uy);
+    }
+    dc.SetFont(base);
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -87,7 +149,18 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     draw_body_placed(target, c.kind, pl.x, pl.y, pl.rot, pl.flip_h, pl.flip_v,
                      ink_rgb);
 
-    if (c.kind == Kind::K) return; // coupling marker carries no label
+    // Cosmetic text/port notes have per-component content, not fixed artwork.
+    if (c.kind == Kind::ANNOT_TEXT) {
+        draw_note_text(dc, c, pl, ink);
+        return;
+    }
+    if (c.kind == Kind::ANNOT_PIN) {
+        draw_pin_label(dc, c, pl, ink);
+        return;
+    }
+    // Coupling markers and the remaining cosmetic notation carry no
+    // reference/value label.
+    if (c.kind == Kind::K || syms::is_annotation(c.kind)) return;
 
     wxFont base = dc.GetFont();
 
@@ -96,8 +169,15 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // with the DC voltage underneath.
     if (c.kind == Kind::GND) return;
 
+    bool three_pin = c.kind == Kind::NMOS || c.kind == Kind::PMOS ||
+                     c.kind == Kind::NPN || c.kind == Kind::PNP;
+
     double bx0, by0, bx1, by1;
     symbol_bbox(c, pl, bx0, by0, bx1, by1, 2.0);
+    // A transistor's labels sit beside the *artwork*, not out at the tips of
+    // the drain/source leads. The full bbox is dominated by those long pins,
+    // which pushed the name well above the device.
+    if (three_pin) symbol_body_bbox(c, pl, bx0, by0, bx1, by1, 0.5);
 
     if (c.kind == Kind::VDD) {
         // A supply rail always reads just "VDD" above the glyph. Its voltage
@@ -135,16 +215,26 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     wxSize ref_ts = dc.GetTextExtent(ref_text);
     double lh = ref_ts.y;
 
-    wxString val_text = !c.value_text.empty()
+    // Only the kinds whose value is meaningful show it. A stale value on a
+    // nullor / transistor / coupling marker must never leak onto the canvas.
+    wxString val_text = (syms::has_value(c.kind) && !c.value_text.empty())
                             ? wxString::FromUTF8(c.value_text)
                             : wxString();
 
-    bool horizontal = (bx1 - bx0) >= (by1 - by0);
+    bool amplifier = c.kind == Kind::OPAMP || c.kind == Kind::OTA ||
+                     c.kind == Kind::GM || c.kind == Kind::AMP ||
+                     c.kind == Kind::FDOPAMP || c.kind == Kind::NULLOR;
+    // OTA/Gm are tall trapezoids, but their signal path is still left-to-right:
+    // give them the same above/below label layout as the other amplifiers.
+    // A quarter-turn makes the pins vertical, and then the side branch is right.
+    bool horizontal = amplifier ? (pl.rot % 180 == 0)
+                                : (bx1 - bx0) >= (by1 - by0);
     double cx = (bx0 + bx1) / 2.0;
     // A tight margin. Horizontal passive/amplifier labels hug the body (the
     // bbox already pads), and the resistor/inductor/op-amp bodies do not need
     // the full bounding box height, so pull them in a little more.
-    double gap = 1.5;
+    double gap = three_pin ? 0.5 : 1.5;
+    double val_gap = amplifier ? 6.0 : 2.0;
     if (horizontal) {
         switch (c.kind) {
             case Kind::R:
@@ -152,6 +242,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
             case Kind::AMP:
             case Kind::OPAMP:
             case Kind::FDOPAMP:
+            case Kind::OTA:
+            case Kind::GM:
                 gap = 0.0; // body box is taller than the ink: hug it
                 break;
             default:
@@ -160,6 +252,16 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         }
     }
     double marker_x = bx1 + gap, marker_y = by1 + gap;
+
+    // A transistor turned sideways has its body across the label's old
+    // above-the-part anchor. Put the reference below the body instead, where
+    // the value text already sits for a horizontal part.
+    if (three_pin && horizontal) {
+        dc.DrawText(ref_text, wxPoint(int(cx - ref_ts.x / 2.0),
+                                      int(by1 + 4.0)));
+        dc.SetFont(base);
+        return;
+    }
 
     if (horizontal) {
         dc.DrawText(ref_text,
@@ -171,7 +273,7 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
             dc.SetFont(val_font);
             dc.SetTextForeground(kValInk);
             wxSize vs = dc.GetTextExtent(val_text);
-            double vy = by1 + gap;
+            double vy = by1 + val_gap;
             dc.DrawText(val_text, wxPoint(int(cx - vs.x / 2.0), int(vy)));
             marker_x = cx + vs.x / 2.0 + 2.0;
             marker_y = vy;
@@ -187,8 +289,6 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         // the drain lead rides over it.
         double tx = bx1 + gap;
         double stack_y = by0 + gap;
-        bool three_pin = c.kind == Kind::NMOS || c.kind == Kind::PMOS ||
-                         c.kind == Kind::NPN || c.kind == Kind::PNP;
         if (three_pin) {
             auto offs = pin_offsets(c.kind);
             if (offs.size() > 1) {

@@ -44,6 +44,11 @@ const ED = {
   zoom: 1,
   mouse: { x: 0, y: 0 },
   palette: [],
+  paletteGroup: 'part', // which palette tab is showing: electrical parts or notation
+  // The drawing starts clean, like a datasheet; the HUD turns the editing
+  // grid on. Values start visible because they are part of the drawing.
+  showGrid: false,
+  showValues: true,
 };
 
 /* ------------------------------------------------------------ backend ---- */
@@ -167,6 +172,9 @@ function draw() {
   const doc = ED.doc || { components: [], wires: [], labels: [] };
   drawWires(ctx, doc);
   drawComponents(ctx, doc);
+  // Junction dots sit on top of pins, so a true three-way connection stays
+  // a solid black dot even when it lands on a component terminal.
+  drawJunctions(ctx, doc);
   drawLabels(ctx, doc);
   if (ED.wireFrom) drawWirePreview(ctx);
   if (ED.placing) drawGhost(ctx);
@@ -235,10 +243,26 @@ function drawGhost(ctx) {
     ctx.fillText(t.s, t.x, t.y);
     ctx.restore();
   }
+  if (ED.placing === 'ATEXT') {
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = '#2f6fed';
+    ctx.font = "14px 'Segoe UI', sans-serif";
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Text', 0, 0);
+  } else if (ED.placing === 'APIN') {
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = '#2f6fed';
+    ctx.font = "14px 'Segoe UI', sans-serif";
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PORT', 9, -7);
+  }
   ctx.restore();
 }
 
 function drawGrid(ctx, W, H) {
+  if (!ED.showGrid) return;
   const step = 10 * ED.zoom;
   if (step < 4) return;
   const x0 = ED.pan.x % (step * 5), y0 = ED.pan.y % (step * 5);
@@ -305,7 +329,13 @@ function segRectHit(a, b, x0, y0, x1, y1) {
 function drawJunctions(ctx, doc) {
   const segs = [], verts = [];
   for (const w of doc.wires || []) {
-    for (let i = 1; i < w.pts.length; ++i) segs.push([w.pts[i - 1], w.pts[i]]);
+    for (let i = 1; i < w.pts.length; ++i) {
+      const a = w.pts[i - 1], b = w.pts[i];
+      // A duplicated waypoint in an old file is a zero-length segment, not a
+      // third branch: skip it so it cannot invent a junction dot.
+      if (samePoint(a, b)) continue;
+      segs.push([a, b]);
+    }
     for (const p of w.pts) verts.push(p);
   }
   const dirKey = (dx, dy) =>
@@ -323,11 +353,12 @@ function drawJunctions(ctx, doc) {
         dirs.add(dirKey(b[0] - a[0], b[1] - a[1]));
       }
     }
+    // A real multi-wire connection reads as one solid black solder dot.
     if (dirs.size >= 3 && !seen.some((q) => samePoint(v, q))) {
       seen.push(v);
-      ctx.fillStyle = '#10141a';
+      ctx.fillStyle = '#000000';
       ctx.beginPath();
-      ctx.arc(v[0], v[1], 3.2, 0, 2 * Math.PI);
+      ctx.arc(v[0], v[1], 4.2, 0, 2 * Math.PI);
       ctx.fill();
     }
   }
@@ -335,15 +366,131 @@ function drawJunctions(ctx, doc) {
 
 function drawWires(ctx, doc) {
   ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   for (const w of doc.wires || []) {
     const sel = w.i === ED.selWire || ED.wireSel.has(w.i);
     ctx.strokeStyle = sel ? '#2f6fed' : '#10141a';
-    ctx.lineWidth = sel ? 2.6 : 1.6;
+    ctx.lineWidth = sel ? 2.8 : 1.8;
     ctx.beginPath();
     w.pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
     ctx.stroke();
   }
-  drawJunctions(ctx, doc);
+}
+
+const TRANSISTOR_KINDS = new Set(['NMOS', 'PMOS', 'NPN', 'PNP']);
+// Amplifiers all read the same way: reference above, value below. The OTA
+// and Gm are taller than they are wide, so without this they fell into the
+// side-label branch and looked nothing like the op-amps next to them.
+const AMPLIFIER_KINDS = new Set(['OPAMP', 'OTA', 'GM', 'AMP', 'FDOPAMP',
+                                 'NULLOR']);
+const UNIT_TEXT = { Ohm: 'Ω', F: 'F', H: 'H', S: 'S', V: 'V', A: 'A',
+                    Hz: 'Hz', m: 'm', '': '' };
+
+function componentValue(c) {
+  if (!c.has_value || !c.value) return '';
+  return c.value + (c.mult !== c.den ? ' ×' + c.mult + '/' + c.den
+                                     : (c.mult > 1 ? ' ×' + c.mult : ''));
+}
+
+// Only the enabled optional parasitics belong on the drawing: "Cgs=100fF"
+// says something a reader of a datasheet would want; gm/W/L would just be
+// clutter.
+function enabledParasitics(c) {
+  const out = [];
+  for (const p of c.params || []) {
+    if (!p.parasitic || !p.on || !p.text) continue;
+    const unit = Object.prototype.hasOwnProperty.call(UNIT_TEXT, p.unit)
+      ? UNIT_TEXT[p.unit] : (p.unit || '');
+    out.push(p.name + '=' + p.text + unit);
+  }
+  return out;
+}
+
+function noteFontSize(c) {
+  return Math.max(6, Math.min(72, Number(c.font_size) || 14));
+}
+
+function noteFont(c) {
+  return (c.bold ? 'bold ' : '') + (c.italic ? 'italic ' : '') +
+         noteFontSize(c) + "px 'Segoe UI', sans-serif";
+}
+
+// A free-standing notation text. The content is per component, so it is not
+// part of the shared symbol artwork; the anchor is the component origin.
+function drawTextNote(ctx, c, selected) {
+  const text = c.value || '';
+  if (!text) return;
+  const size = noteFontSize(c);
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.rotate((c.rot || 0) * Math.PI / 180);
+  ctx.scale(c.flip_h ? -1 : 1, c.flip_v ? -1 : 1);
+  ctx.font = noteFont(c);
+  ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 0, 0);
+  if (c.underline) {
+    const w = ctx.measureText(text).width;
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = Math.max(1, size / 16);
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, size * 0.38);
+    ctx.lineTo(w / 2, size * 0.38);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// The port pin's circle is at local (0,-7); rotation and flips move it, but
+// the port name itself must stay horizontal and always sit beside the circle.
+function pinCircleWorld(c) {
+  const rot = (c.rot || 0) * Math.PI / 180;
+  const y = c.flip_v ? 7 : -7;
+  const x = 0;
+  return {
+    x: c.x + x * Math.cos(rot) - y * Math.sin(rot),
+    y: c.y + x * Math.sin(rot) + y * Math.cos(rot),
+  };
+}
+
+function pinTextLayout(c) {
+  const rot = (c.rot || 0) * Math.PI / 180;
+  const circle = pinCircleWorld(c);
+  // Local stem end (0,16), in world coordinates. Put the name on the side of
+  // the circle the stem is NOT pointing towards, so a rotated pin can never
+  // draw its name through its own lead.
+  const sy = c.flip_v ? -16 : 16;
+  const stemX = c.x + 0 * Math.cos(rot) - sy * Math.sin(rot);
+  const right = !(stemX > circle.x + 0.01);
+  return { x: right ? circle.x + 9 : circle.x - 9, y: circle.y, right };
+}
+
+// A pin used as a port marker: the glyph is fixed artwork, the name is the
+// component's text value and sits laterally to the little circle.
+function drawPinNote(ctx, c, selected) {
+  const text = c.value || '';
+  if (!text) return;
+  const size = noteFontSize(c);
+  const layout = pinTextLayout(c);
+  ctx.save();
+  ctx.font = noteFont(c);
+  ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+  ctx.textAlign = layout.right ? 'left' : 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, layout.x, layout.y);
+  if (c.underline) {
+    const w = ctx.measureText(text).width;
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = Math.max(1, size / 16);
+    ctx.beginPath();
+    ctx.moveTo(layout.right ? layout.x : layout.x - w,
+               layout.y + size * 0.38);
+    ctx.lineTo(layout.right ? layout.x + w : layout.x,
+               layout.y + size * 0.38);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawComponents(ctx, doc) {
@@ -376,53 +523,139 @@ function drawComponents(ctx, doc) {
     }
     ctx.restore();
 
-    // reference + value, placed by the front-end. Ground carries no text at
+    if (c.kind === 'ATEXT') { drawTextNote(ctx, c, selected); continue; }
+    if (c.kind === 'APIN') { drawPinNote(ctx, c, selected); continue; }
+
+    // Reference + value, placed by the front-end. Ground carries no text at
     // all and every supply rail is simply called VDD -- the rail is one net,
-    // so numbering it would only be noise.
-    const horiz = (c.bbox[2] - c.bbox[0]) >= (c.bbox[3] - c.bbox[1]);
+    // so numbering it would only be noise. Notation parts are drawing only.
+    if (c.note) continue;
+    // Transistors hug the artwork box, not the full bbox: the drain/source
+    // leads are long, and using the full box floated the name well above the
+    // device. Other parts keep the full box so a capacitor still reads as a
+    // horizontal component.
+    const box = (TRANSISTOR_KINDS.has(c.kind) && c.body) ? c.body : c.bbox;
     const isGnd = c.kind === 'GND';
     const isVdd = c.kind === 'VDD';
+    const isTrans = TRANSISTOR_KINDS.has(c.kind);
+    const isAmp = AMPLIFIER_KINDS.has(c.kind);
+    // An amplifier's label layout follows its signal direction, not the
+    // aspect ratio of the artwork: OTA/Gm are tall trapezoids but still read
+    // left-to-right, so their text belongs above and below like an op-amp.
+    // A quarter-turn turns the pins vertical, and the side-label branch is
+    // correct again.
+    const upright = Math.abs((c.rot || 0) % 180) === 0;
+    const horiz = isAmp ? upright : (box[2] - box[0]) >= (box[3] - box[1]);
+    const value = ED.showValues ? componentValue(c) : '';
+    const paras = ED.showValues ? enabledParasitics(c) : [];
+    const cx = (box[0] + box[2]) / 2;
+    const cy = (box[1] + box[3]) / 2;
     ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
     ctx.font = "italic bold 12px 'Segoe UI', sans-serif";
     ctx.textAlign = 'center';
+
     if (isGnd) {
       // no label
     } else if (isVdd) {
       if (horiz) {
         ctx.textBaseline = 'bottom';
-        ctx.fillText('VDD', (c.bbox[0] + c.bbox[2]) / 2, c.bbox[1] - 2);
+        ctx.fillText('VDD', cx, box[1] - 2);
       } else {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'bottom';
-        ctx.fillText('VDD', c.bbox[2] + 4, (c.bbox[1] + c.bbox[3]) / 2 - 1);
+        ctx.fillText('VDD', box[2] + 4, cy - 1);
       }
     } else if (horiz) {
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(c.ref, (c.bbox[0] + c.bbox[2]) / 2, c.bbox[1] - 2);
-      if (c.has_value && c.value) {
-        ctx.fillStyle = '#6b7284';
+      // A quarter-turned transistor reads horizontally, but its reference
+      // above the body covers the device. The values below are already in a
+      // good place, so put the reference beside the first value line instead.
+      let y = box[3] + (isAmp ? 7 : 2);
+      const first = value || (paras.length ? paras[0] : '');
+      if (isTrans) {
+        ctx.textBaseline = 'top';
+        if (first) {
+          const firstFont = value ? "12px 'Segoe UI', sans-serif"
+                                  : "11px 'Segoe UI', sans-serif";
+          ctx.font = firstFont;
+          const lw = ctx.measureText(first).width;
+          ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+          ctx.font = "italic bold 12px 'Segoe UI', sans-serif";
+          ctx.textAlign = 'right';
+          ctx.fillText(c.ref, cx - lw / 2 - 5, y);
+        } else {
+          ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+          ctx.font = "italic bold 12px 'Segoe UI', sans-serif";
+          ctx.textAlign = 'center';
+          ctx.fillText(c.ref, cx, y);
+        }
+      } else {
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(c.ref, cx, box[1] - 2);
+      }
+      if (value) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#3a4150';
         ctx.font = "12px 'Segoe UI', sans-serif";
         ctx.textBaseline = 'top';
-        ctx.fillText(c.value + (c.mult !== c.den ? ' ×' + c.mult + '/' + c.den : (c.mult > 1 ? ' ×' + c.mult : '')), (c.bbox[0] + c.bbox[2]) / 2, c.bbox[3] + 2);
+        ctx.fillText(value, cx, y);
+        y += 14;
+      }
+      if (paras.length) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#6b7284';
+        ctx.font = "11px 'Segoe UI', sans-serif";
+        ctx.textBaseline = 'top';
+        for (const line of paras) { ctx.fillText(line, cx, y); y += 13; }
       }
     } else {
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(c.ref, c.bbox[2] + 4, (c.bbox[1] + c.bbox[3]) / 2 - 1);
-      if (c.has_value && c.value) {
-        ctx.fillStyle = '#6b7284';
+      // A transistor's gate/base is pin 1. Put the label on the side
+      // opposite it, so a flipped or rotated device never has the name
+      // riding over the control lead; everything else goes to the right.
+      let x = box[2] + (isTrans ? 1.5 : 4);
+      let align = 'left';
+      if (isTrans && c.pins && c.pins.length > 1 &&
+          c.pins[1].x > (box[0] + box[2]) / 2) {
+        x = box[0] - 1.5;
+        align = 'right';
+      }
+      ctx.textAlign = align;
+      let y;
+      if (isTrans) {
+        // Start flush with the top of the device body, beside the drain.
+        y = box[1] + 0.5;
+        ctx.textBaseline = 'top';
+        ctx.fillText(c.ref, x, y);
+        y += 14;
+      } else {
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(c.ref, x, cy - 1);
+        y = cy + (isAmp ? 4 : 1);
+      }
+      if (value) {
+        ctx.fillStyle = '#3a4150';
         ctx.font = "12px 'Segoe UI', sans-serif";
         ctx.textBaseline = 'top';
-        ctx.fillText(c.value, c.bbox[2] + 4, (c.bbox[1] + c.bbox[3]) / 2 + 1);
+        ctx.fillText(value, x, y);
+        y += 14;
+      }
+      if (paras.length) {
+        ctx.fillStyle = '#6b7284';
+        ctx.font = "11px 'Segoe UI', sans-serif";
+        ctx.textBaseline = 'top';
+        for (const line of paras) { ctx.fillText(line, x, y); y += 13; }
       }
     }
 
-    // pins
-    for (const p of c.pins || []) {
-      ctx.fillStyle = selected ? '#2f6fed' : '#6b7284';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, ED.tool === 'wire' || ED.placing ? 3.4 : 2, 0, 2 * Math.PI);
-      ctx.fill();
+    // Connection points (pins) are an editing aid, not part of the drawing:
+    // they only appear while wiring or placing. The default schematic is
+    // therefore free of solder-joint dots until the wire tool is armed.
+    if (ED.tool === 'wire' || ED.placing) {
+      for (const p of c.pins || []) {
+        ctx.fillStyle = selected ? '#2f6fed' : '#6b7284';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.4, 0, 2 * Math.PI);
+        ctx.fill();
+      }
     }
   }
 }
@@ -1112,7 +1345,8 @@ function buildPalette() {
     const b = document.createElement('button');
     b.className = 'part';
     b.dataset.token = k.token;
-    b.title = k.label + ' — reference prefix ' + k.prefix;
+    b.dataset.group = k.group || 'part';
+    b.title = k.label + (k.group === 'note' ? ' — notation' : ' — reference prefix ' + k.prefix);
     const cv = document.createElement('canvas');
     // The backing store must be dpr times the CSS size; scaling a 74x44
     // backing store by dpr drew the symbol twice as large and clipped it to
@@ -1141,6 +1375,15 @@ function buildPalette() {
       }
     }
     ctx.restore();
+    // The text note has no fixed artwork; show a "T" preview so the palette
+    // tile is not blank.
+    if (k.token === 'ATEXT') {
+      ctx.fillStyle = '#10141a';
+      ctx.font = "bold 18px 'Segoe UI', sans-serif";
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('T', 37, 22);
+    }
     b.appendChild(cv);
     const t = document.createElement('span');
     // The name of the part, and its shortcut when it has one: "Resistor (R)".
@@ -1154,6 +1397,21 @@ function buildPalette() {
     host.appendChild(b);
   }
 }
+
+function showPaletteGroup(group) {
+  ED.paletteGroup = group;
+  document.querySelectorAll('.palette-tabs button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.group === group);
+  });
+  document.querySelectorAll('#palette-list .part').forEach((b) => {
+    b.hidden = b.dataset.group !== group;
+  });
+  // The palette itself scrolls; a switch should start at the top of the
+  // newly shown set rather than at the old scroll position.
+  const pal = document.getElementById('palette');
+  if (pal) pal.scrollTop = 0;
+}
+
 function syncPalette() {
   document.querySelectorAll('#palette-list .part').forEach((b) => {
     b.classList.toggle('armed', b.dataset.token === ED.placing);
@@ -1267,6 +1525,45 @@ function renderProps() {
       }
       return wrap;
     };
+    if (c.kind === 'ATEXT' || c.kind === 'APIN') {
+      // Cosmetic text: the content is a plain string (not a numeric value),
+      // and a free text note also carries its own type styling.
+      const text = document.createElement('input');
+      text.type = 'text';
+      text.value = c.value || '';
+      text.placeholder = c.kind === 'ATEXT' ? 'Text' : 'Port name';
+      text.addEventListener('change', () =>
+        docSet([{ op: 'value', ref: ref, field: 'value', text: text.value }]));
+      row(c.kind === 'ATEXT' ? 'Text' : 'Port', text);
+      if (c.kind === 'ATEXT') {
+        const size = document.createElement('input');
+        size.type = 'number';
+        size.min = '6';
+        size.max = '72';
+        size.step = '1';
+        size.value = String(c.font_size || 14);
+        size.addEventListener('change', () => {
+          let n = parseInt(size.value, 10);
+          if (!isFinite(n)) n = 14;
+          n = Math.max(6, Math.min(72, n));
+          size.value = String(n);
+          docSet([{ op: 'note', ref: ref, field: 'font_size', value: n }]);
+        });
+        row('Size', size);
+        const styleToggle = (label, field, checked) => {
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = !!checked;
+          cb.addEventListener('change', () =>
+            docSet([{ op: 'note', ref: ref, field: field, value: cb.checked }]));
+          row(label, cb);
+        };
+        styleToggle('Bold', 'bold', c.bold);
+        styleToggle('Italic', 'italic', c.italic);
+        styleToggle('Underline', 'underline', c.underline);
+      }
+      return;
+    }
     if (c.kind === 'K') {
       // A coupling marker names the two inductors it ties together; it has
       // no value of its own.
@@ -1426,9 +1723,45 @@ function renderProps() {
 }
 
 /* --------------------------------------------------------------- wiring --- */
+function bindViewOptions() {
+  const grid = document.getElementById('view-grid');
+  const values = document.getElementById('view-values');
+  try {
+    const g = localStorage.getItem('envlpShowGrid');
+    const v = localStorage.getItem('envlpShowValues');
+    if (g !== null) ED.showGrid = g === '1';
+    if (v !== null) ED.showValues = v === '1';
+  } catch (e) { /* private mode: keep the defaults */ }
+  if (grid) {
+    grid.checked = ED.showGrid;
+    grid.addEventListener('change', () => {
+      ED.showGrid = grid.checked;
+      try { localStorage.setItem('envlpShowGrid', ED.showGrid ? '1' : '0'); } catch (e) {}
+      draw();
+    });
+  }
+  if (values) {
+    values.checked = ED.showValues;
+    values.addEventListener('change', () => {
+      ED.showValues = values.checked;
+      try { localStorage.setItem('envlpShowValues', ED.showValues ? '1' : '0'); } catch (e) {}
+      draw();
+    });
+  }
+}
+
+function bindPaletteTabs() {
+  document.querySelectorAll('.palette-tabs button').forEach((b) => {
+    b.addEventListener('click', () => showPaletteGroup(b.dataset.group));
+  });
+  showPaletteGroup(ED.paletteGroup);
+}
+
 function startEditor() {
   buildArt();
   buildPalette();
+  bindPaletteTabs();
+  bindViewOptions();
   syncTools();
   bindCanvas();
   bindKeys();

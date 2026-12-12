@@ -106,7 +106,15 @@ const char* envlp_symbol_art() {
         syms::Kind::OTA,     syms::Kind::FDOPAMP, syms::Kind::AMP,
         syms::Kind::GM,      syms::Kind::T,       syms::Kind::K,
         syms::Kind::NULLOR,  syms::Kind::IS,      syms::Kind::SBLK,
-        syms::Kind::CCCS,    syms::Kind::CCVS};
+        syms::Kind::CCCS,    syms::Kind::CCVS,
+        syms::Kind::ANNOT_PLUS,  syms::Kind::ANNOT_MINUS,
+        syms::Kind::ANNOT_ARROW, syms::Kind::ANNOT_AND,
+        syms::Kind::ANNOT_OR,    syms::Kind::ANNOT_NOT,
+        syms::Kind::ANNOT_NAND,  syms::Kind::ANNOT_NOR,
+        syms::Kind::ANNOT_XOR,   syms::Kind::ANNOT_ADC,
+        syms::Kind::ANNOT_DAC,   syms::Kind::ANNOT_SWITCH,
+        syms::Kind::ANNOT_PIN,   syms::Kind::ANNOT_TEXT,
+        syms::Kind::ANNOT_DOT};
     std::string js = "{\"ok\":true,\"kinds\":{";
     bool first = true;
     for (syms::Kind k : kinds) {
