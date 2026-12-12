@@ -697,10 +697,40 @@ function selectedShape() {
   return c && SHAPE_KINDS.has(c.kind) ? c : null;
 }
 
+function shapeLocalToWorld(c, x, y) {
+  const a = (c.rot || 0) * Math.PI / 180;
+  const fx = c.flip_h ? -x : x, fy = c.flip_v ? -y : y;
+  return {
+    x: c.x + fx * Math.cos(a) - fy * Math.sin(a),
+    y: c.y + fx * Math.sin(a) + fy * Math.cos(a),
+  };
+}
+
+function shapeWorldToLocal(c, p) {
+  const a = (c.rot || 0) * Math.PI / 180;
+  const dx = p.x - c.x, dy = p.y - c.y;
+  let x = dx * Math.cos(a) + dy * Math.sin(a);
+  let y = -dx * Math.sin(a) + dy * Math.cos(a);
+  if (c.flip_h) x = -x;
+  if (c.flip_v) y = -y;
+  return { x: x, y: y };
+}
+
 function shapeHandlePositions(c) {
   const b = c.bbox || [c.x - (c.w || 44) / 2, c.y - (c.h || 32) / 2,
                        c.x + (c.w || 44) / 2, c.y + (c.h || 32) / 2];
   const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  if (c.kind === 'ATRI') {
+    // A triangle only has three real corners. Its bounding-box edge and top
+    // corner handles sit in empty space, so dragging them feels detached from
+    // the glyph; resize from the apex and the two base corners instead.
+    const w = Math.max(6, Number(c.w) || 44);
+    const h = Math.max(6, Number(c.h) || 32);
+    const n = shapeLocalToWorld(c, 0, -h / 2);
+    const sw = shapeLocalToWorld(c, -w / 2, h / 2);
+    const se = shapeLocalToWorld(c, w / 2, h / 2);
+    return { n: [n.x, n.y], sw: [sw.x, sw.y], se: [se.x, se.y] };
+  }
   return {
     nw: [b[0], b[1]], n: [cx, b[1]], ne: [b[2], b[1]],
     e: [b[2], cy], se: [b[2], b[3]], s: [cx, b[3]],
@@ -719,8 +749,18 @@ function drawShapeHandles(ctx) {
   ctx.fillStyle = '#ffffff';
   ctx.lineWidth = 1 / ED.zoom;
   ctx.setLineDash([4 / ED.zoom, 3 / ED.zoom]);
-  ctx.strokeRect(c.bbox[0], c.bbox[1], c.bbox[2] - c.bbox[0],
-                 c.bbox[3] - c.bbox[1]);
+  if (c.kind === 'ATRI') {
+    // Follow the triangle itself rather than an empty-cornered bounding box.
+    ctx.beginPath();
+    ctx.moveTo(h.n[0], h.n[1]);
+    ctx.lineTo(h.se[0], h.se[1]);
+    ctx.lineTo(h.sw[0], h.sw[1]);
+    ctx.closePath();
+    ctx.stroke();
+  } else {
+    ctx.strokeRect(c.bbox[0], c.bbox[1], c.bbox[2] - c.bbox[0],
+                   c.bbox[3] - c.bbox[1]);
+  }
   ctx.setLineDash([]);
   for (const p of Object.values(h)) {
     ctx.fillRect(p[0] - size / 2, p[1] - size / 2, size, size);
@@ -738,6 +778,27 @@ function hitShapeHandle(w, c) {
 }
 
 function resizeShapeGeometry(st, p) {
+  if (st.kind === 'ATRI') {
+    // Triangle handles move its local vertices, so resizing still behaves
+    // correctly after the glyph has been rotated or flipped.
+    const q = shapeWorldToLocal(
+      { x: st.x0, y: st.y0, rot: st.rot, flip_h: st.flip_h, flip_v: st.flip_v }, p);
+    let l = -st.w0 / 2, r = st.w0 / 2;
+    let t = -st.h0 / 2, b = st.h0 / 2;
+    if (st.handle.includes('w')) l = Math.min(q.x, r - 6);
+    if (st.handle.includes('e')) r = Math.max(q.x, l + 6);
+    if (st.handle.includes('n')) t = Math.min(q.y, b - 6);
+    if (st.handle.includes('s')) b = Math.max(q.y, t + 6);
+    const w = Math.max(6, r - l), h = Math.max(6, b - t);
+    const cx = (l + r) / 2, cy = (t + b) / 2;
+    const a = (st.rot || 0) * Math.PI / 180;
+    const fx = st.flip_h ? -cx : cx, fy = st.flip_v ? -cy : cy;
+    return {
+      x: st.x0 + fx * Math.cos(a) - fy * Math.sin(a),
+      y: st.y0 + fx * Math.sin(a) + fy * Math.cos(a),
+      w: w, h: h,
+    };
+  }
   let l = st.x0 - st.w0 / 2, r = st.x0 + st.w0 / 2;
   let t = st.y0 - st.h0 / 2, b = st.y0 + st.h0 / 2;
   if (st.handle.includes('w')) l = Math.min(p.x, r - 6);
@@ -1282,7 +1343,8 @@ function bindCanvas() {
       const handle = hitShapeHandle(w, sh);
       if (handle) {
         ED.shapeResize = {
-          ref: sh.ref, handle: handle,
+          ref: sh.ref, handle: handle, kind: sh.kind,
+          rot: sh.rot || 0, flip_h: !!sh.flip_h, flip_v: !!sh.flip_v,
           x0: sh.x, y0: sh.y, w0: sh.w || 44, h0: sh.h || 32,
         };
         docSet([{ op: 'begin' }]);
