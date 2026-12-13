@@ -145,6 +145,10 @@ struct Component {
     // it. Shapes use `note_stroke`/`note_fill`, with `note_filled` deciding
     // whether the fill is painted at all.
     std::vector<std::pair<double, double>> note_pts;
+    // Arrow/line annotations: each end can carry an arrowhead independently,
+    // so the same object is a line, a one-sided arrow, or a two-sided arrow.
+    bool note_arrow_start = false;
+    bool note_arrow_end = true;
     std::string note_stroke = "#10141a";
     std::string note_fill = "#ffffff";
     bool note_filled = false;

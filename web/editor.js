@@ -826,8 +826,15 @@ function drawArrowAnnotation(ctx, c, selected) {
   for (let i = 1; i < pts.length; ++i) ctx.lineTo(pts[i][0], pts[i][1]);
   ctx.stroke();
   const n = pts.length;
-  drawArrowHead(ctx, pts[n - 2][0], pts[n - 2][1], pts[n - 1][0],
-                pts[n - 1][1], 9);
+  // Each end is independent: neither is a plain line, one is a one-sided
+  // arrow, and both make a two-sided arrow.
+  if (c.arrow_start) {
+    drawArrowHead(ctx, pts[1][0], pts[1][1], pts[0][0], pts[0][1], 9);
+  }
+  if (c.arrow_end !== false) {
+    drawArrowHead(ctx, pts[n - 2][0], pts[n - 2][1], pts[n - 1][0],
+                  pts[n - 1][1], 9);
+  }
 }
 
 function drawShapeDraft(ctx) {
@@ -1166,7 +1173,7 @@ function drawHud(ctx, W, H) {
   ctx.textBaseline = 'alphabetic';
   let hint;
   if (ED.arrowDraft) {
-    hint = 'arrow: click each corner; Enter or double-click finishes; Esc cancels';
+    hint = 'arrow/line: click each corner; Enter or double-click finishes; Esc cancels';
   } else if (ED.placing) {
     hint = 'click to place ' + ED.placing +
       (ED.placeRot ? '  (rotated ' + ED.placeRot + '°' +
@@ -1280,7 +1287,7 @@ function bindCanvas() {
       const p = { x: snap(w.x), y: snap(w.y) };
       if (!ED.arrowDraft) {
         ED.arrowDraft = { pts: [p] };
-        setStatus('Arrow: click each corner; Enter or double-click finishes; Esc cancels.');
+        setStatus('Arrow/line: click each corner; Enter or double-click finishes; Esc cancels.');
       } else {
         const last = ED.arrowDraft.pts[ED.arrowDraft.pts.length - 1];
         if (Math.hypot(p.x - last.x, p.y - last.y) > 0.5)
@@ -1750,7 +1757,8 @@ function finishArrowDraft() {
     .map((p) => (p.x - origin.x) + ',' + (p.y - origin.y))
     .join(';');
   docSet([{ op: 'add', kind: 'AARROW', x: origin.x, y: origin.y,
-            points: points, stroke: '#10141a' }]);
+            points: points, stroke: '#10141a',
+            arrow_start: false, arrow_end: true }]);
   ED.placing = null;
   syncPalette();
   setStatus('');
@@ -2195,6 +2203,27 @@ function renderProps() {
         info.className = 'status';
         info.textContent = c.points.length + ' segment point(s)';
         host.appendChild(info);
+        const heads = document.createElement('span');
+        heads.className = 'refshow';
+        const start = document.createElement('input');
+        start.type = 'checkbox';
+        start.checked = !!c.arrow_start;
+        start.title = 'Arrowhead at the start of the line';
+        start.addEventListener('change', () =>
+          docSet([{ op: 'note', ref: ref, field: 'arrow_start',
+                    value: start.checked }]));
+        const end = document.createElement('input');
+        end.type = 'checkbox';
+        end.checked = c.arrow_end !== false;
+        end.title = 'Arrowhead at the end of the line';
+        end.addEventListener('change', () =>
+          docSet([{ op: 'note', ref: ref, field: 'arrow_end',
+                    value: end.checked }]));
+        heads.appendChild(start);
+        heads.appendChild(document.createTextNode(' Start '));
+        heads.appendChild(end);
+        heads.appendChild(document.createTextNode(' End'));
+        row('Arrowheads', heads);
       }
       const opacity = document.createElement('input');
       opacity.type = 'number';

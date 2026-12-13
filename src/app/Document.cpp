@@ -2418,6 +2418,10 @@ std::string Document::serialize() const {
                 }
                 o << "\"";
             }
+            if (c.kind == syms::Kind::ANNOT_ARROW) {
+                if (c.note_arrow_start) o << " arrow-start=\"true\"";
+                if (!c.note_arrow_end) o << " arrow-end=\"false\"";
+            }
         }
         o << ">\n";
         auto pn = syms::pin_names(c.kind);
@@ -2783,6 +2787,9 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.note_underline = parse_bool(x.attr("underline", "false"), false);
             c.show_ref = parse_bool(x.attr("show-ref", "true"), true);
             c.ref_font_size = int(node_num(x, "ref-font-size", 16.0));
+            c.note_arrow_start =
+                parse_bool(x.attr("arrow-start", "false"), false);
+            c.note_arrow_end = parse_bool(x.attr("arrow-end", "true"), true);
             c.note_stroke = x.attr("stroke", "#10141a");
             c.note_fill = x.attr("fill", "#ffffff");
             c.note_filled = parse_bool(x.attr("filled", "false"), false);

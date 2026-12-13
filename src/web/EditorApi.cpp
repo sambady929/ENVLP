@@ -389,6 +389,10 @@ std::string geometry() {
                << num(c.note_pts[pi].second) << "]";
         }
         js << "]";
+        // Arrow/line annotations can put a head at either end.
+        js << ",\"arrow_start\":"
+           << (c.note_arrow_start ? "true" : "false");
+        js << ",\"arrow_end\":" << (c.note_arrow_end ? "true" : "false");
         // The editor only offers a value field where one is meaningful; the
         // label and unit come from the same core helpers as the desktop app.
         js << ",\"has_value\":" << (syms::has_value(c.kind) ? "true" : "false");
@@ -636,6 +640,8 @@ const char* envlp_doc_set(const char* ops_json) {
                            (k == syms::Kind::ANNOT_TRIANGLE ? 38 : 32);
             c.note_opacity = int(std::max(0.0, std::min(100.0,
                                                     getn(o, "opacity", 100))));
+            c.note_arrow_start = getb(o, "arrow_start", false);
+            c.note_arrow_end = getb(o, "arrow_end", true);
             c.note_layer = get(o, "layer", "foreground");
             if (is_shape_kind(k))
                 c.note_order = next_shape_order(
@@ -994,6 +1000,10 @@ const char* envlp_doc_set(const char* ops_json) {
                     c.note_fill = get(o, "value", "#ffffff");
                 } else if (field == "filled") {
                     c.note_filled = getb(o, "value", false);
+                } else if (field == "arrow_start") {
+                    c.note_arrow_start = getb(o, "value", false);
+                } else if (field == "arrow_end") {
+                    c.note_arrow_end = getb(o, "value", true);
                 } else if (field == "w") {
                     c.note_w = std::max(6.0, getn(o, "value", c.note_w));
                 } else if (field == "h") {

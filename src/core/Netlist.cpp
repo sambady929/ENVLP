@@ -99,7 +99,7 @@ std::string kind_display(Kind k) {
         case Kind::BMUL: return "Multiplier";
         case Kind::ANNOT_PLUS: return "+";
         case Kind::ANNOT_MINUS: return "−";
-        case Kind::ANNOT_ARROW: return "Arrow";
+        case Kind::ANNOT_ARROW: return "Arrow / line";
         case Kind::ANNOT_AND: return "AND gate";
         case Kind::ANNOT_OR: return "OR gate";
         case Kind::ANNOT_NOT: return "NOT gate";
