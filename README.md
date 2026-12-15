@@ -299,11 +299,19 @@ a term negligible at low frequency but dominant at high frequency is kept.
 
 ## File format
 
-`.scx` files are a small line-based text format (`envlp 1` header: `comp`,
-`param`, `wire`, `netlabel`, `req`, `card`). Net topology is derived from wire
-geometry at analyze time, so files stay geometry-based and diffable. The `req`
-line carries the engine switches and the sweep; `card` lines configure the
-analysis stack and round-trip verbatim.
+The native format is `.envlp` XML, with the electrical netlist and the visual
+schematic stored in separate sections. Legacy `.scx` files are a small
+line-based text format (`envlp 1` header: `comp`, `param`, `wire`, `netlabel`,
+`req`, `card`); they still open and are converted to XML on save. In both
+formats net topology is derived from wire geometry at analyze time, so files
+stay geometry-based and diffable. The `req` line carries the engine switches
+and the sweep; `card` lines configure the analysis stack and round-trip
+verbatim.
+
+LTspice `.asc` schematics can also be opened directly. The importer carries
+over the common primitive symbols (R, C, L, V, I, diodes, MOSFETs/BJTs,
+grounds and basic op-amps), values, model W/L fields, wires, named flags and an
+`.ac` sweep, then writes the result in `.envlp` XML when saved.
 
 ## Repository layout
 

@@ -3048,6 +3048,566 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// LTspice .asc import
+//
+// LTspice stores a sheet as a sequence of SYMBOL / WIRE / FLAG / SYMATTR
+// records. Its coordinates are an integer grid (usually 16 units) with y
+// growing downward, which matches ENVLP's canvas. The two symbol libraries do
+// not use identical pin spans, so the importer places each part with the ENVLP
+// orientation whose pin pattern best matches the LTspice pin pattern, then
+// snaps wire endpoints from the LTspice pin coordinates onto the ENVLP pins.
+// The drawn wire may therefore shorten or lengthen by a few pixels at a pin,
+// while connectivity remains exact.
+// ---------------------------------------------------------------------------
+
+std::string asc_trim(const std::string& s) {
+    size_t b = 0, e = s.size();
+    while (b < e && std::isspace((unsigned char)s[b])) ++b;
+    while (e > b && std::isspace((unsigned char)s[e - 1])) --e;
+    return s.substr(b, e - b);
+}
+
+std::string asc_lower(std::string s) {
+    for (auto& ch : s) ch = char(std::tolower((unsigned char)ch));
+    return s;
+}
+
+bool asc_starts_with(const std::string& s, const std::string& prefix) {
+    return s.size() >= prefix.size() &&
+           asc_lower(s.substr(0, prefix.size())) == asc_lower(prefix);
+}
+
+std::string asc_unquote(std::string s) {
+    s = asc_trim(s);
+    if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
+        s = s.substr(1, s.size() - 2);
+    return s;
+}
+
+// LTspice's eight orientation transforms, with y pointing down. These are the
+// official R/M pin transforms: M means rotate first, then mirror horizontally.
+Pt asc_transform(Pt p, const std::string& orientation) {
+    std::string o = asc_lower(asc_trim(orientation));
+    if (o.empty()) return p;
+    const bool mirror = o[0] == 'm';
+    int rot = 0;
+    try {
+        rot = std::stoi(o.substr(1));
+    } catch (...) {
+        rot = 0;
+    }
+    rot = ((rot % 360) + 360) % 360;
+    Pt r = p;
+    switch (rot) {
+        case 90:  r = {-p.second, p.first}; break;
+        case 180: r = {-p.first, -p.second}; break;
+        case 270: r = {p.second, -p.first}; break;
+        default:  r = p; break;
+    }
+    if (mirror) r.first = -r.first;
+    return r;
+}
+
+struct AscPinSpec {
+    std::vector<Pt> pins;   // local pin coordinates, in ENVLP pin order
+    std::vector<int> env;   // corresponding ENVLP pin indices
+};
+
+bool asc_symbol_spec(const std::string& raw_name, syms::Kind& kind,
+                     AscPinSpec& spec) {
+    std::string n = asc_lower(asc_trim(raw_name));
+    for (auto& ch : n)
+        if (ch == '\\') ch = '/';
+    const size_t slash = n.find_last_of('/');
+    if (slash != std::string::npos) n = n.substr(slash + 1);
+    if (n.size() > 4 && n.substr(n.size() - 4) == ".asy")
+        n.resize(n.size() - 4);
+
+    auto two = [&](Pt a, Pt b) {
+        spec.pins = {a, b};
+        spec.env = {0, 1};
+    };
+
+    if (n == "res" || n == "r") {
+        kind = syms::Kind::R; two({16, 16}, {16, 96}); return true;
+    }
+    if (n == "res2") {
+        kind = syms::Kind::R; two({16, 0}, {16, 64}); return true;
+    }
+    if (n == "cap" || n == "polcap" || n == "c") {
+        kind = syms::Kind::C; two({16, 0}, {16, 64}); return true;
+    }
+    if (n == "ind" || n == "ind2" || n == "l") {
+        kind = syms::Kind::L; two({16, 16}, {16, 96}); return true;
+    }
+    if (n == "voltage" || n == "v") {
+        kind = syms::Kind::V; two({0, 16}, {0, 96}); return true;
+    }
+    if (n == "current" || n == "i") {
+        kind = syms::Kind::I; two({0, 0}, {0, 80}); return true;
+    }
+    if (n == "diode" || n == "schottky" || n == "zener" ||
+        n == "led" || n == "d") {
+        kind = syms::Kind::D; two({16, 0}, {16, 64}); return true;
+    }
+    if (n == "nmos" || n == "nmos4") {
+        kind = syms::Kind::NMOS;
+        spec.pins = {{48, 0}, {0, 80}, {48, 96}};
+        spec.env = {0, 1, 2};
+        return true;
+    }
+    if (n == "pmos" || n == "pmos4") {
+        kind = syms::Kind::PMOS;
+        spec.pins = {{48, 0}, {0, 80}, {48, 96}};
+        spec.env = {0, 1, 2};
+        return true;
+    }
+    if (n == "npn" || n == "npn2" || n == "npn3") {
+        kind = syms::Kind::NPN;
+        spec.pins = {{64, 0}, {0, 48}, {64, 96}};
+        spec.env = {0, 1, 2};
+        return true;
+    }
+    if (n == "pnp" || n == "pnp2" || n == "pnp3") {
+        kind = syms::Kind::PNP;
+        spec.pins = {{64, 0}, {0, 48}, {64, 96}};
+        spec.env = {0, 1, 2};
+        return true;
+    }
+    if (n == "gnd") {
+        kind = syms::Kind::GND;
+        spec.pins = {{0, 0}};
+        spec.env = {0};
+        return true;
+    }
+    if (n == "vdd") {
+        kind = syms::Kind::VDD;
+        spec.pins = {{0, 0}};
+        spec.env = {0};
+        return true;
+    }
+    if (n == "opamp" || n == "opamp2" || n == "universalopamp2") {
+        // ENVLP's op-amp exposes in+, in- and out; the supply pins have no
+        // equivalent in the core model, so they are left disconnected.
+        kind = syms::Kind::OPAMP;
+        spec.pins = {{-32, 16}, {-32, -16}, {32, 0}};
+        spec.env = {0, 1, 2};
+        return true;
+    }
+    return false;
+}
+
+// Choose the ENVLP rotation/flip whose pin pattern most closely matches the
+// LTspice pins. The placement origin is the centroid-aligned offset, not the
+// LTspice symbol origin: the two symbol libraries draw their bodies around
+// different local origins anyway.
+Placement asc_best_placement(const AscPinSpec& spec, syms::Kind kind,
+                             const std::vector<Pt>& lt_pins, double& out_err) {
+    Placement best;
+    out_err = std::numeric_limits<double>::max();
+    if (lt_pins.empty() || spec.env.empty()) return best;
+
+    Pt lt_c{0, 0};
+    for (const auto& p : lt_pins) {
+        lt_c.first += p.first;
+        lt_c.second += p.second;
+    }
+    lt_c.first /= double(lt_pins.size());
+    lt_c.second /= double(lt_pins.size());
+
+    const auto offs = pin_offsets(kind);
+    int best_flips = 99;
+    for (int rot : {0, 90, 180, 270}) {
+        for (int flips = 0; flips < 4; ++flips) {
+            Placement pl;
+            pl.rot = rot;
+            pl.flip_h = (flips & 1) != 0;
+            pl.flip_v = (flips & 2) != 0;
+            std::vector<Pt> rel;
+            Pt env_c{0, 0};
+            bool ok = true;
+            for (int pi : spec.env) {
+                if (pi < 0 || pi >= int(offs.size())) { ok = false; break; }
+                Pt q = transform_pt(offs[pi], pl);
+                rel.push_back(q);
+                env_c.first += q.first;
+                env_c.second += q.second;
+            }
+            if (!ok || rel.empty()) continue;
+            env_c.first /= double(rel.size());
+            env_c.second /= double(rel.size());
+            const double ox = lt_c.first - env_c.first;
+            const double oy = lt_c.second - env_c.second;
+            double err = 0.0;
+            for (size_t i = 0; i < rel.size(); ++i) {
+                const double dx = ox + rel[i].first - lt_pins[i].first;
+                const double dy = oy + rel[i].second - lt_pins[i].second;
+                err += dx * dx + dy * dy;
+            }
+            // Prefer the simpler orientation when the error is otherwise tied.
+            const int flip_count = (pl.flip_h ? 1 : 0) + (pl.flip_v ? 1 : 0);
+            if (err < out_err - 1e-9 ||
+                (std::fabs(err - out_err) <= 1e-9 && flip_count < best_flips)) {
+                out_err = err;
+                best_flips = flip_count;
+                best = pl;
+                best.x = ox;
+                best.y = oy;
+            }
+        }
+    }
+    return best;
+}
+
+bool asc_is_ltspice_text(const std::string& data) {
+    size_t i = 0;
+    if (data.size() >= 3 && (unsigned char)data[0] == 0xEF &&
+        (unsigned char)data[1] == 0xBB && (unsigned char)data[2] == 0xBF)
+        i = 3;
+    while (i < data.size() && std::isspace((unsigned char)data[i])) ++i;
+    if (data.compare(i, 7, "Version") == 0) return true;
+    // A few hand-written sheets omit the version but still have the record
+    // structure. Avoid treating an ENVLP legacy file as LTspice.
+    return data.find("\nSHEET ") != std::string::npos &&
+           data.find("\nSYMBOL ") != std::string::npos;
+}
+
+bool deserialize_ltspice_asc(Document& d, const std::string& data,
+                             std::string& err) {
+    struct Sym {
+        std::string name, orient;
+        double x = 0, y = 0;
+        syms::Kind kind = syms::Kind::R;
+        AscPinSpec spec;
+        bool supported = false;
+        std::map<std::string, std::string> attrs;
+    };
+    struct Seg {
+        Pt a, b;
+    };
+    struct Flag {
+        Pt p;
+        std::string name;
+    };
+    struct PinMap {
+        Pt lt, env;
+    };
+
+    std::vector<Sym> syms;
+    std::vector<Seg> segs;
+    std::vector<Flag> flags;
+    std::string ac_line;
+
+    std::istringstream in(data);
+    std::string line;
+    Sym* current = nullptr;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::istringstream ls(line);
+        std::string kw;
+        if (!(ls >> kw)) continue;
+        const std::string key = asc_lower(kw);
+        if (key == "symbol") {
+            Sym s;
+            std::string name;
+            ls >> name >> s.x >> s.y >> s.orient;
+            s.name = asc_unquote(name);
+            s.supported = asc_symbol_spec(s.name, s.kind, s.spec);
+            syms.push_back(std::move(s));
+            current = &syms.back();
+        } else if (key == "symattr" && current) {
+            std::string aname;
+            if (!(ls >> aname)) continue;
+            std::string rest;
+            std::getline(ls, rest);
+            current->attrs[asc_lower(aname)] = asc_unquote(rest);
+        } else if (key == "wire") {
+            Seg s;
+            if (ls >> s.a.first >> s.a.second >> s.b.first >> s.b.second)
+                segs.push_back(s);
+        } else if (key == "flag") {
+            Flag f;
+            if (ls >> f.p.first >> f.p.second) {
+                std::string rest;
+                std::getline(ls, rest);
+                f.name = asc_unquote(rest);
+                if (!f.name.empty()) flags.push_back(f);
+            }
+        } else if (key == "text") {
+            // Preserve the first .ac directive as the analysis sweep. Other
+            // SPICE directives have no direct ENVLP equivalent yet.
+            const size_t bang = line.find('!');
+            std::string body = bang == std::string::npos ? line : line.substr(bang + 1);
+            if (ac_line.empty() && body.find(".ac") != std::string::npos)
+                ac_line = asc_trim(body);
+        }
+        // Version, SHEET, WINDOW, LINE, RECTANGLE, CIRCLE and unknown records
+        // are either visual-only or outside the current ENVLP model.
+    }
+
+    d.circuit.comps.clear();
+    d.placements.clear();
+    d.wires.clear();
+    d.labels.clear();
+    d.analysis_cards.clear();
+    d.req = syms::AnalysisRequest{};
+    d.tech = syms::TechParams{};
+
+    auto attr = [](const Sym& s, const std::string& key) {
+        auto it = s.attrs.find(asc_lower(key));
+        return it == s.attrs.end() ? std::string() : it->second;
+    };
+    auto extract_assign = [](const std::string& text, const std::string& name,
+                             std::string& out) {
+        const std::string low = asc_lower(text);
+        const std::string needle = asc_lower(name) + "=";
+        size_t pos = 0;
+        while ((pos = low.find(needle, pos)) != std::string::npos) {
+            const bool boundary =
+                pos == 0 || !(std::isalnum((unsigned char)low[pos - 1]) ||
+                              low[pos - 1] == '_');
+            if (!boundary) {
+                pos += needle.size();
+                continue;
+            }
+            size_t b = pos + needle.size();
+            while (b < text.size() && std::isspace((unsigned char)text[b])) ++b;
+            size_t e = b;
+            while (e < text.size() && !std::isspace((unsigned char)text[e]) &&
+                   text[e] != ',' && text[e] != ')' && text[e] != ';')
+                ++e;
+            out = text.substr(b, e - b);
+            return !out.empty();
+        }
+        return false;
+    };
+
+    std::set<std::string> used_refs;
+    auto unique_ref = [&](const std::string& wanted, syms::Kind kind) {
+        std::string base = asc_trim(wanted);
+        if (base.empty()) base = syms::ref_prefix(kind);
+        if (base.empty()) base = "X";
+        if (!used_refs.count(base)) {
+            used_refs.insert(base);
+            return base;
+        }
+        for (int n = 2;; ++n) {
+            const std::string cand = base + std::to_string(n);
+            if (!used_refs.count(cand)) {
+                used_refs.insert(cand);
+                return cand;
+            }
+        }
+    };
+
+    std::vector<PinMap> pin_map;
+
+    // Components first, so every wire endpoint can snap to an ENVLP pin.
+    for (const auto& s : syms) {
+        if (!s.supported) continue;
+        std::vector<Pt> lt_pins;
+        for (const auto& p : s.spec.pins) {
+            Pt r = asc_transform(p, s.orient);
+            lt_pins.push_back({s.x + r.first, s.y + r.second});
+        }
+        double placement_err = 0.0;
+        Placement pl = asc_best_placement(s.spec, s.kind, lt_pins, placement_err);
+
+        syms::Component c;
+        c.kind = s.kind;
+        c.nodes.assign(syms::pin_count(s.kind), "");
+        c.ref = unique_ref(attr(s, "instname"), s.kind);
+
+        if (s.kind == syms::Kind::R || s.kind == syms::Kind::C ||
+            s.kind == syms::Kind::L) {
+            c.value_text = attr(s, "value");
+        } else if (s.kind == syms::Kind::V || s.kind == syms::Kind::I) {
+            // LTspice keeps source waveforms in Value/Value2. ENVLP separates
+            // the DC and AC excitations; the common DC/AC forms map directly,
+            // while a transient waveform becomes an AC stimulus with zero DC.
+            std::string val = attr(s, "value");
+            if (val.empty()) val = attr(s, "value2");
+            const std::string low = asc_lower(asc_trim(val));
+            auto number_after = [&](const std::string& body, size_t at,
+                                    std::string& out) {
+                size_t b = at;
+                while (b < body.size() && std::isspace((unsigned char)body[b])) ++b;
+                size_t e = b;
+                while (e < body.size() && !std::isspace((unsigned char)body[e]))
+                    ++e;
+                out = body.substr(b, e - b);
+                return !out.empty();
+            };
+            c.dc_text = "0";
+            c.ac_text = "0";
+            if (asc_starts_with(low, "ac")) {
+                number_after(val, 2, c.ac_text);
+                if (c.ac_text.empty()) c.ac_text = "1";
+            } else if (asc_starts_with(low, "dc")) {
+                number_after(val, 2, c.dc_text);
+            } else if (!low.empty()) {
+                if (asc_starts_with(low, "sine") ||
+                    asc_starts_with(low, "pulse") ||
+                    asc_starts_with(low, "pwl") ||
+                    asc_starts_with(low, "exp")) {
+                    c.ac_text = "1";
+                } else {
+                    c.dc_text = asc_trim(val);
+                }
+            }
+        } else if (s.kind == syms::Kind::NMOS ||
+                   s.kind == syms::Kind::PMOS) {
+            // LTspice often carries the device size in SpiceLine/Value2 (for
+            // example "W=20u L=1u"). Pull those two parameters into ENVLP's
+            // model table and make them visible, as they are on the LTspice
+            // symbol by default.
+            std::string blob;
+            for (const auto& kv : s.attrs) {
+                if (kv.first == "instname") continue;
+                blob += " " + kv.second;
+            }
+            std::string w, l;
+            if (extract_assign(blob, "W", w)) {
+                c.param_text["W"] = w;
+                c.param_show["W"] = true;
+            }
+            if (extract_assign(blob, "L", l)) {
+                c.param_text["L"] = l;
+                c.param_show["L"] = true;
+            }
+        }
+
+        d.circuit.comps.push_back(c);
+        d.placements[c.ref] = pl;
+        for (size_t i = 0; i < s.spec.env.size() && i < lt_pins.size(); ++i) {
+            pin_map.push_back(
+                {lt_pins[i], pin_world(c, pl, s.spec.env[i])});
+        }
+    }
+
+    // LTspice's 0 flag is its ground symbol. Make a real ENVLP GND so the
+    // imported sheet retains the familiar ground glyph.
+    for (const auto& f : flags) {
+        if (!is_gnd_name(f.name)) continue;
+        syms::Component g;
+        g.kind = syms::Kind::GND;
+        g.nodes.assign(syms::pin_count(g.kind), "");
+        g.ref = unique_ref("GND", g.kind);
+        Placement pl;
+        pl.x = f.p.first;
+        pl.y = f.p.second;
+        d.circuit.comps.push_back(g);
+        d.placements[g.ref] = pl;
+        pin_map.push_back({f.p, pin_world(g, pl, 0)});
+    }
+
+    auto snap_pin = [&](Pt p, Pt& out) {
+        for (const auto& m : pin_map) {
+            if (std::hypot(m.lt.first - p.first, m.lt.second - p.second) <= 1.0) {
+                out = m.env;
+                return true;
+            }
+        }
+        out = p;
+        return false;
+    };
+
+    // Convert each LTspice WIRE record into an ENVLP wire. A wire endpoint
+    // that coincides with an imported pin is moved onto the ENVLP pin; all
+    // other geometry stays exactly where the .asc author drew it.
+    int wire_id = 1;
+    for (const auto& s : segs) {
+        Pt a, b;
+        snap_pin(s.a, a);
+        snap_pin(s.b, b);
+        if (std::hypot(a.first - b.first, a.second - b.second) < 0.1) continue;
+        Wire w;
+        w.pts = {a, b};
+        w.id = "w" + std::to_string(wire_id++);
+        d.bind_wire_ends(w);
+        d.wires.push_back(std::move(w));
+    }
+
+    // Named flags become net labels. Ground flags are already GND components.
+    for (const auto& f : flags) {
+        if (is_gnd_name(f.name)) continue;
+        NetLabel l;
+        l.name = f.name;
+        Pt anchor;
+        snap_pin(f.p, anchor);
+        l.anchor = anchor;
+        l.font_size = 9;
+        l.rot = 0;
+        int bind = -1;
+        for (size_t wi = 0; wi < d.wires.size() && bind < 0; ++wi) {
+            const auto& w = d.wires[wi];
+            for (size_t k = 1; k < w.pts.size(); ++k) {
+                if (point_on_seg(anchor, w.pts[k - 1], w.pts[k], kJoinTol)) {
+                    bind = int(wi);
+                    break;
+                }
+            }
+        }
+        if (bind >= 0) {
+            l.bind_wire = bind;
+            l.bind_frac = d.wire_frac_of(bind, anchor);
+            l.pt = d.label_display_pt(bind, anchor, int(l.name.size()));
+        } else {
+            l.pt = {anchor.first + 10, anchor.second - 10};
+        }
+        d.labels.push_back(l);
+    }
+
+    // Give the imported sheet a useful default analysis request: the first
+    // independent source drives it, and "out" (or the first named signal net)
+    // is the output. The analysis panel can still override both.
+    if (d.req.input_ref.empty()) {
+        for (const auto& c : d.circuit.comps) {
+            if (c.kind == syms::Kind::V || c.kind == syms::Kind::I) {
+                d.req.input_ref = c.ref;
+                break;
+            }
+        }
+    }
+    if (d.req.output.empty()) {
+        std::string out_net;
+        for (const auto& l : d.labels) {
+            if (asc_lower(l.name) == "out") { out_net = l.name; break; }
+            if (out_net.empty() && !is_gnd_name(l.name) && !is_vdd_name(l.name))
+                out_net = l.name;
+        }
+        if (!out_net.empty()) d.req.output = "V(" + out_net + ")";
+    }
+
+    // .ac dec/oct/lin <points> <start> <stop>
+    if (!ac_line.empty()) {
+        std::istringstream ls(ac_line);
+        std::string cmd, sweep, spts, sf0, sf1;
+        ls >> cmd >> sweep >> spts >> sf0 >> sf1;
+        double f0 = 0, f1 = 0;
+        if (syms::eng::parse_value(sf0, f0) &&
+            syms::eng::parse_value(sf1, f1)) {
+            d.req.sweep.f_start_hz = f0;
+            d.req.sweep.f_stop_hz = f1;
+            d.req.f0_hz = f0;
+            try {
+                const int n = std::stoi(spts);
+                if (n > 0) d.req.sweep.points_per_interval = n;
+            } catch (...) {
+            }
+            const std::string sw = asc_lower(sweep);
+            d.req.sweep.type = sw == "oct" ? syms::SweepType::Octave
+                              : sw == "lin" ? syms::SweepType::Linear
+                                            : syms::SweepType::Decade;
+        }
+    }
+
+    d.dirty = false;
+    err.clear();
+    return true;
+}
+
 } // namespace
 
 bool Document::deserialize(const std::string& data, std::string& err) {
@@ -3062,6 +3622,8 @@ bool Document::deserialize(const std::string& data, std::string& err) {
         if (!parser.parse(root, err)) return false;
         return deserialize_xml(*this, root, err);
     }
+    if (asc_is_ltspice_text(data))
+        return deserialize_ltspice_asc(*this, data, err);
     return deserialize_legacy(data, err);
 }
 

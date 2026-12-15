@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '105';
+const BUILD = '106';
 
 const $ = (id) => document.getElementById(id);
 
@@ -705,8 +705,10 @@ function bindPanel() {
     const f = e.target.files[0];
     if (!f) return;
     const r = new FileReader();
-    r.onload = () => docOpen(r.result);
-    r.readAsText(f);
+    r.onload = () => { docOpen(r.result); setTimeout(frameAll, 30); };
+    // LTspice .asc files are written in Windows-1252; the native formats are
+    // UTF-8. Decode the imported sheet accordingly so values keep their µ.
+    r.readAsText(f, /\.asc$/i.test(f.name) ? 'windows-1252' : 'utf-8');
   });
   $('btn-save').addEventListener('click', () => {
     download('schematic.envlp', docSerialize(), 'application/xml');
