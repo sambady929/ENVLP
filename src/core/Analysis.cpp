@@ -3669,6 +3669,138 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
             for (const auto& c : changes) cr.report += c + "\n";
         }
     }
+    // For a linear first-order network driven by a STEP, add the closed-form
+    // time-domain equation alongside the numerical waveform. This is the
+    // equation a designer expects to see for a simple RC/RL transient.
+    std::string eq_text, eq_latex;
+    bool linear = true;
+    for (const auto& cc : c.comps) {
+        switch (cc.kind) {
+            case Kind::R:
+            case Kind::C:
+            case Kind::L:
+            case Kind::V:
+            case Kind::I:
+            case Kind::GND:
+            case Kind::VDD:
+                break;
+            default:
+                linear = false;
+                break;
+        }
+        if (!linear) break;
+    }
+    if (linear) {
+        std::string src = s.input_ref;
+        const Component* source = src.empty() ? nullptr : c.find(src);
+        if (!source) {
+            for (const auto& cc : c.comps)
+                if (cc.kind == Kind::V || cc.kind == Kind::I) {
+                    source = &cc;
+                    src = cc.ref;
+                    break;
+                }
+        }
+        bool have_step = false;
+        double step_amp = 0.0;
+        if (source && !source->value_text.empty()) {
+            const std::string w = trim(source->value_text);
+            std::string lw = w;
+            for (char& ch : lw) ch = char(std::tolower((unsigned char)ch));
+            const size_t open = w.find('(');
+            const size_t close = w.rfind(')');
+            if (open != std::string::npos && close > open &&
+                (lw.rfind("step", 0) == 0 || lw.rfind("pulse", 0) == 0)) {
+                std::string body = w.substr(open + 1, close - open - 1);
+                for (char& ch : body)
+                    if (ch == ',') ch = ' ';
+                std::istringstream is(body);
+                std::string t0, t1;
+                if (is >> t0 >> t1) {
+                    double v0 = 0.0, v1 = 0.0;
+                    if (eng::parse_value(t0, v0) && eng::parse_value(t1, v1)) {
+                        step_amp = v1 - v0;
+                        have_step = true;
+                    }
+                }
+            }
+        }
+        if (source && have_step) {
+            try {
+                AnalysisSpec tf = s;
+                tf.kind = AnalysisKind::TransferFunction;
+                tf.input_ref = src;
+                tf.output = s.output;
+                CardResult tfr = analyze_tf(c, tf);
+                if (tfr.has_transfer) {
+                    ex s_sym = tfr.transfer.params.get("s");
+                    const ex& np = tfr.transfer.pruned.num_poly;
+                    const ex& dp = tfr.transfer.pruned.den_poly;
+                    int nd = 0, dd = 0;
+                    try {
+                        nd = np.has(s_sym) ? np.degree(s_sym) : 0;
+                        dd = dp.has(s_sym) ? dp.degree(s_sym) : 0;
+                    } catch (...) {
+                        dd = -1;
+                    }
+                    if (dd == 1 && nd <= 1) {
+                        ex a0 = np.coeff(s_sym, 0);
+                        ex a1 = nd == 1 ? np.coeff(s_sym, 1) : ex(0);
+                        ex b1 = dp.coeff(s_sym, 1);
+                        if (!b1.is_zero()) {
+                            const std::string tau = pretty(b1);
+                            std::string expr, tex;
+                            const double amp = step_amp;
+                            if (a1.is_zero()) {
+                                std::string a0t = pretty(a0);
+                                if (a0.is_equal(ex(1))) {
+                                    expr = "(1 - exp(-t/(" + tau + ")))";
+                                    tex = "\\left(1 - e^{-t/\\left(" +
+                                          to_latex(b1) + "\\right)}\\right)";
+                                } else {
+                                    expr = "(" + a0t +
+                                           "*(1 - exp(-t/(" + tau + "))))";
+                                    tex = "\\left(" + to_latex(a0) +
+                                          "\\left(1 - e^{-t/\\left(" +
+                                          to_latex(b1) + "\\right)}\\right)\\right)";
+                                }
+                            } else if (a0.is_zero()) {
+                                ex k = (a1 / b1).normal();
+                                expr = "(" + pretty(k) + "*exp(-t/(" + tau +
+                                       ")))";
+                                tex = to_latex(k) + "\\,e^{-t/\\left(" +
+                                      to_latex(b1) + "\\right)}";
+                            } else {
+                                ex k = (a1 / b1 - a0).normal();
+                                expr = "(" + pretty(a0) + " + " + pretty(k) +
+                                       "*exp(-t/(" + tau + ")))";
+                                tex = to_latex(a0) + " + " + to_latex(k) +
+                                      "\\,e^{-t/\\left(" + to_latex(b1) +
+                                      "\\right)}";
+                            }
+                            const std::string amp_txt =
+                                eng::format_eng(amp, 4);
+                            if (std::fabs(amp - 1.0) > 1e-12) {
+                                expr = amp_txt + "*" + expr;
+                                tex = to_latex(ex(amp)) + "\\left(" + tex +
+                                      "\\right)";
+                            }
+                            eq_text = label + "(t) = " + expr;
+                            eq_latex = label + "(t) = " + tex;
+                        }
+                    }
+                }
+            } catch (...) {
+                // The symbolic transfer may be unavailable for a topology;
+                // the numerical waveform is still valid.
+            }
+        }
+    }
+    if (!eq_text.empty()) {
+        cr.report = "Transient equation:\n  " + eq_text + "\n\n" + cr.report;
+        cr.text = eq_text;
+        cr.latex = eq_latex;
+    }
     cr.summary = label + " transient, " + std::to_string(tr.points.size()) +
                  " points";
     cr.latex_report = "\\mathrm{" + label + "}\\ \\mathrm{vs}\\ t\n";
