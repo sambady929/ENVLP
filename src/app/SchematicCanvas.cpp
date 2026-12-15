@@ -392,10 +392,10 @@ bool SchematicCanvas::content_bounds(double& x0, double& y0, double& x1,
     return any;
 }
 
-// A point is a junction when wire segments meet there in a T or cross, i.e.
-// an endpoint of one segment lies strictly inside another segment, or three or
-// more segment-ends coincide. Endpoints that merely touch end-to-end are a
-// corner, not a junction, and get no dot.
+// A point is a junction when wire segments meet there in a T, i.e. an endpoint
+// of one segment lies inside another segment, or three or more segment-ends
+// coincide. Endpoints that merely touch end-to-end are a corner, and a pure
+// perpendicular crossing is not a connection at all; neither gets a dot.
 std::vector<Pt> SchematicCanvas::junction_pts() const {
     // analog-canvas rule: a dot marks a REAL connection. A contact needs a dot
     // when it has three or more *distinct visible branch directions* -- so a
@@ -450,7 +450,16 @@ std::vector<Pt> SchematicCanvas::junction_pts() const {
                                     s.b.second - s.a.second));
             }
         }
-        if (dirs.size() >= 3) {
+        // A pure crossing has every direction balanced by its opposite. It is
+        // not a connection, so it must not get a solder dot.
+        bool has_branch = false;
+        for (const auto& d : dirs) {
+            if (!dirs.count({-d.first, -d.second})) {
+                has_branch = true;
+                break;
+            }
+        }
+        if (dirs.size() >= 3 && has_branch) {
             bool dup = false;
             for (const auto& q : out)
                 if (close_to(v, q)) { dup = true; break; }

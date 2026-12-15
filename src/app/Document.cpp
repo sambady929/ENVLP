@@ -817,12 +817,13 @@ int Document::join_with_neighbours(int wire_index) {
 }
 
 // Document-wide wire normalisation. Every wire is broken into its individual
-// segments; collinear segments are split at every other endpoint/intersection,
-// duplicate atomic segments are removed, and the resulting planar graph is
-// walked back into maximal polylines. The effect is that any two collinear
-// segments that overlap or touch are represented by one segment, while a T or
-// cross remains a branch (the through path and the branch are separate wire
-// objects meeting at a junction). The net is unchanged; only the shapes are.
+// segments; collinear segments are split at every other endpoint, duplicate
+// atomic segments are removed, and the resulting planar graph is walked back
+// into maximal polylines. The effect is that any two collinear segments that
+// overlap or touch are represented by one segment, while a T remains a branch
+// (the through path and the branch are separate wire objects meeting at a
+// junction). A perpendicular crossing is not a branch: it is only split when a
+// wire *ends* on the other wire. The net is unchanged; only the shapes are.
 bool Document::normalize_wire_geometry() {
     constexpr double kTol = 1e-6;
     struct Seg {
@@ -869,33 +870,38 @@ bool Document::normalize_wire_geometry() {
                   s.a.second + t * (s.b.second - s.a.second)};
     };
 
+    auto pt_key = [](Pt p) {
+        return std::make_pair(std::llround(p.first * 1000.0),
+                              std::llround(p.second * 1000.0));
+    };
+    // Perpendicular splits are only real branch points when the touching point
+    // is an *end* of a wire. An interior waypoint of a wire crossing another is
+    // just a crossing; splitting both wires there would turn a visual crossing
+    // into an accidental net tie.
+    std::set<std::pair<long long, long long>> wire_end_keys;
+    for (const auto& w : wires) {
+        if (!w.pts.empty()) wire_end_keys.insert(pt_key(w.pts.front()));
+        if (w.pts.size() > 1) wire_end_keys.insert(pt_key(w.pts.back()));
+    }
+    auto collinear = [](const Seg& a, const Seg& b) {
+        return (a.h && b.h) || (a.v && b.v);
+    };
+
     std::vector<std::vector<double>> cuts(segs.size());
     for (size_t i = 0; i < segs.size(); ++i) {
         cuts[i].push_back(seg_proj(segs[i], segs[i].a));
         cuts[i].push_back(seg_proj(segs[i], segs[i].b));
         for (size_t j = 0; j < segs.size(); ++j) {
             if (i == j) continue;
-            for (Pt p : {segs[j].a, segs[j].b})
-                if (point_on(p, segs[i])) cuts[i].push_back(seg_proj(segs[i], p));
-        }
-    }
-    // Perpendicular intersections that are not an endpoint of either segment
-    // (a T or a cross) also become graph nodes.
-    for (size_t i = 0; i < segs.size(); ++i) {
-        for (size_t j = i + 1; j < segs.size(); ++j) {
-            Pt x;
-            bool have = false;
-            if (segs[i].h && segs[j].v) {
-                x = Pt{segs[j].a.first, segs[i].a.second};
-                have = true;
-            } else if (segs[i].v && segs[j].h) {
-                x = Pt{segs[i].a.first, segs[j].a.second};
-                have = true;
+            for (Pt p : {segs[j].a, segs[j].b}) {
+                if (!point_on(p, segs[i])) continue;
+                // Collinear overlaps still split at every internal endpoint so
+                // they can be unioned into one segment. Perpendicular contacts
+                // only split for a true T: an endpoint of another wire.
+                if (collinear(segs[i], segs[j]) ||
+                    wire_end_keys.count(pt_key(p)))
+                    cuts[i].push_back(seg_proj(segs[i], p));
             }
-            if (!have) continue;
-            if (!point_on(x, segs[i]) || !point_on(x, segs[j])) continue;
-            cuts[i].push_back(seg_proj(segs[i], x));
-            cuts[j].push_back(seg_proj(segs[j], x));
         }
     }
 
@@ -1261,9 +1267,10 @@ NetMap Document::net_map() const {
     }
 
     // A point lying on a wire segment joins that wire. This covers pins,
-    // label anchors, *and* other wires' vertices -- so a wire drawn
-    // perpendicular into the middle of another (a T-junction) merges the two
-    // nets, which is what makes the connection real in SPICE terms. Segments
+    // label anchors, and *wire endpoints* -- so a wire drawn into the middle
+    // of another (a T-junction) merges the two nets. An interior vertex where
+    // two wires merely cross is deliberately not attached: crossing wires are
+    // different nets unless one of them actually terminates there. Segments
     // are bucketed by their bounding cells (all axis-aligned) so the test is
     // near-linear rather than points x segments.
     {
@@ -1300,10 +1307,12 @@ NetMap Document::net_map() const {
         for (size_t k = 0; k < labels.size(); ++k)
             attach_point(int(label_base + k));
         for (size_t wi = 0; wi < wires.size(); ++wi) {
-            size_t base = wire_base;
-            for (size_t j = 0; j < wi; ++j) base += wires[j].pts.size();
-            for (size_t v = 0; v < wires[wi].pts.size(); ++v)
-                attach_point(int(base + v));
+            const size_t base = spans[wi].first;
+            if (wires[wi].pts.size() < 2) continue;
+            // Only the two polyline ends can make a T. Interior vertices are
+            // bends or visual crossing points, not connections.
+            attach_point(int(base));
+            attach_point(int(base + wires[wi].pts.size() - 1));
         }
     }
 

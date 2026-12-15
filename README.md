@@ -249,7 +249,8 @@ workflow decodes them and runs `tools/sign.ps1` before uploading.
    the destination — a pin or any grid point. **Space** while wiring swaps the
    route between horizontal-first and vertical-first. A wire that ends on
    another wire's endpoint joins it into one continuous wire; ending in the
-   middle of another leaves a junction dot. Moving a component drags the wires
+   middle of another leaves a junction dot. A wire that merely crosses another
+   stays a crossover and is not connected. Moving a component drags the wires
    attached to its pins.
 3. **Net labels**: select a wire and type its **Net name** in the properties
    panel, or press **N** to place several labels at once — type space-separated

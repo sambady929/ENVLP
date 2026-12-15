@@ -344,8 +344,10 @@ function segRectHit(a, b, x0, y0, x1, y1) {
 }
 
 // A dot marks a real connection: three or more distinct branch directions at
-// a point. A straight end-to-end join and a corner have two, so they get no
-// dot -- exactly like Cadence Virtuoso and the desktop app. A T-junction and
+// a point, at least one of which is not paired with an opposite direction. A
+// straight end-to-end join and a corner have two, so they get no dot; a pure
+// four-way crossing has two opposite pairs and is deliberately not a junction
+// either -- exactly like Cadence Virtuoso and the desktop app. A T-junction and
 // a shared three-way vertex get one.
 function drawJunctions(ctx, doc) {
   const segs = [], verts = [];
@@ -374,8 +376,14 @@ function drawJunctions(ctx, doc) {
         dirs.add(dirKey(b[0] - a[0], b[1] - a[1]));
       }
     }
+    // A pure crossing has every direction balanced by its opposite. It is not
+    // a connection, so it must not get a solder dot.
+    const hasBranch = [...dirs].some((d) => {
+      const [dx, dy] = d.split(',').map(Number);
+      return !dirs.has((-dx) + ',' + (-dy));
+    });
     // A real multi-wire connection reads as one solid black solder dot.
-    if (dirs.size >= 3 && !seen.some((q) => samePoint(v, q))) {
+    if (dirs.size >= 3 && hasBranch && !seen.some((q) => samePoint(v, q))) {
       seen.push(v);
       ctx.fillStyle = '#000000';
       ctx.beginPath();
