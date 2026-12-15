@@ -4336,6 +4336,11 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
         cr.text = eq_text;
         cr.latex = eq_latex;
     }
+    SimpleEqs simple = dc_simple_device_equations(c, s);
+    if (!simple.text.empty()) {
+        cr.report += "\n" + simple.text;
+        cr.latex_report += simple.latex;
+    }
     TransientOperatingPoint tsym =
         transient_symbolic_operating_point(c, s, is_current || is_diff ? ""
                                                                          : node_a);
