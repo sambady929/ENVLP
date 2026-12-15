@@ -97,11 +97,13 @@ function docSet(ops) {
   if (!ops.length) return;
   ED.doc = JSON.parse(callStr('envlp_doc_set', JSON.stringify(ops)));
   afterChange();
-  // An analysis already on screen should reflect the edited circuit. Batch
-  // edits are debounced by the app so dragging a part does not solve on every
-  // mouse move.
-  if (window.scheduleAnalysisRefresh &&
-      ops.some((o) => o.op !== 'begin' && o.op !== 'end'))
+  // An analysis already on screen should reflect the edited circuit. Placement
+  // edits do not change the netlist, so dragging/rotating a part must not
+  // re-run the solver. Real edits are batched and debounced by the app.
+  const analysisRelevant = (op) =>
+    op !== 'begin' && op !== 'end' && op !== 'move' && op !== 'nudge' &&
+    op !== 'rotate' && op !== 'flip';
+  if (window.scheduleAnalysisRefresh && ops.some((o) => analysisRelevant(o.op)))
     window.scheduleAnalysisRefresh();
 }
 function docGeometry() { return backend('envlp_doc_geometry'); }
