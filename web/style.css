@@ -253,6 +253,13 @@ a.linkbtn:hover { background: var(--muted); }
 
 .status { font-size: 12px; color: var(--dim); min-height: 15px; }
 .status.err { color: #c03131; white-space: pre-wrap; }
+.dcresult {
+  margin: 6px 0 0; padding: 6px; max-height: 220px; overflow: auto;
+  font: 11px/1.35 var(--mono); white-space: pre-wrap;
+  color: var(--text); background: var(--surface-muted, #f5f6f8);
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.dcresult:empty { display: none; }
 
 /* --- the help dialog --------------------------------------------------- */
 dialog.help {
