@@ -8,7 +8,7 @@
 
 namespace syms {
 
-enum class MosRegion { Cutoff, Triode, Saturation };
+enum class MosRegion { Subthreshold, Triode, Saturation };
 const char* mos_region_name(MosRegion r);
 
 // One MOSFET evaluated at a bias. The same equations feed the DC solve and
@@ -20,7 +20,7 @@ struct MosEval {
     double gds = 0.0;  // dId/dVds (signed)
     bool saturated = true;
     double vov = 0.0;  // signed overdrive
-    MosRegion region = MosRegion::Cutoff;
+    MosRegion region = MosRegion::Subthreshold;
 };
 
 MosEval eval_mos(const MosModel& m, double w, double l, double vgs,
@@ -33,7 +33,7 @@ struct MosOpPoint {
     double gm = 0.0, gds = 0.0;   // small-signal transconductance / output cond.
     bool saturated = false;
     bool in_triode = false;
-    MosRegion region = MosRegion::Cutoff;
+    MosRegion region = MosRegion::Subthreshold;
 };
 
 struct NumericDcResult {

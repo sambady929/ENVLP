@@ -48,7 +48,7 @@ bool solve_linear(std::vector<std::vector<double>>& A, std::vector<double>& b,
 
 const char* mos_region_name(MosRegion r) {
     switch (r) {
-        case MosRegion::Cutoff: return "cutoff";
+        case MosRegion::Subthreshold: return "subthreshold";
         case MosRegion::Triode: return "triode";
         case MosRegion::Saturation: return "saturation";
     }
@@ -71,14 +71,33 @@ MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) 
     // body-effect term drops out.)
     double Vov = Vgs - Vth;
     e.vov = sgn * Vov;
+    const double k = m.kp * W / L;
+
+    // Weak inversion. The current is an exponential in Vgs and has the
+    // transport factor (1 - exp(-Vds/Vt)), so it vanishes at Vds = 0 and
+    // saturates once Vds is a few thermal voltages. The subthreshold slope is
+    // the usual n ≈ 1.35, thermal voltage ≈ 25.85 mV at 300 K.
+    constexpr double kVt = 0.025852;
+    constexpr double kSubSlope = 1.35;
+    auto weak_inversion = [&](double vov) {
+        const double nvt = kSubSlope * kVt;
+        const double exp_gate =
+            std::exp(std::max(-80.0, std::min(80.0, vov / nvt)));
+        const double exp_drain =
+            std::exp(std::max(-40.0, std::min(40.0, -Vds / kVt)));
+        const double ispec = k * nvt * nvt;
+        e.id = ispec * exp_gate * (1.0 - exp_drain);
+        e.gm = e.id / nvt;
+        e.gds = ispec * exp_gate * exp_drain / kVt;
+        e.saturated = false;
+        e.region = MosRegion::Subthreshold;
+    };
 
     if (Vov <= 0.0) {
-        e.id = e.gm = e.gds = 0.0;
-        e.saturated = false;
-        e.region = MosRegion::Cutoff;
+        weak_inversion(Vov);
+        e.id *= sgn;
         return e;
     }
-    const double k = m.kp * W / L;
     // Output-conductance factor. lambda describes channel-length modulation in
     // saturation (Vds > 0); for Vds < 0 it must NOT apply or (1+lambda*Vds)
     // turns negative and flips the triode current, manufacturing spurious roots.
@@ -88,8 +107,8 @@ MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) 
         double Vth_eff = Vth - m.eta * Vds;         // DIBL pulls Vth down
         double Vov3 = Vgs - Vth_eff;
         if (Vov3 <= 0.0) {
-            e.saturated = false;
-            e.region = MosRegion::Cutoff;
+            weak_inversion(Vov3);
+            e.id *= sgn;
             return e;
         }
         double denom = 1.0 + m.theta * Vov3;

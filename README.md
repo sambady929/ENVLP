@@ -32,8 +32,8 @@ uploaded to the site being embedded into.
   `T = H/(H∞−H)`), short-circuit current, input and output impedance, noise
   (input- and output-referred, with a per-source breakdown), and
   differential / common-mode gain (Adm, Acm, CMRR).
-- **DC / transient device regions**: the numeric DC solve uses cutoff, triode
-  and saturation equations per MOSFET and reports each device's region.
+- **DC / transient device regions**: the numeric DC solve uses subthreshold,
+  triode and saturation equations per MOSFET and reports each device's region.
   Transient analysis is a numeric backward-Euler solve that re-evaluates the
   region inside every Newton iteration, so switching between regions is
   captured over time. Source waveforms use `PULSE(...)`, `SIN(...)`, `PWL(...)`,

@@ -937,8 +937,8 @@ CardResult dc_numeric_report(const Circuit& c, const AnalysisSpec& s,
         for (const auto& op : nr.mos) {
             const char* mark = op.region == MosRegion::Triode
                                    ? "  [TRIODE]"
-                                   : op.region == MosRegion::Cutoff
-                                         ? "  [CUTOFF]"
+                                   : op.region == MosRegion::Subthreshold
+                                         ? "  [SUBTHRESHOLD]"
                                          : "";
             char b[320];
             std::snprintf(b, sizeof(b),
@@ -1090,9 +1090,14 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
             double vds_n = eval_complex(dc.vds[ref], pt, 0.0).real();
             double vov_n = eval_complex(dc.vov[ref], pt, 0.0).real();
             if (!std::isfinite(vds_n) || !std::isfinite(vov_n)) continue;
-            region_sat[ref] = pmos ? (vds_n <= vov_n) : (vds_n >= vov_n);
-            region_of[ref] = region_sat[ref] ? MosRegion::Saturation
-                                             : MosRegion::Triode;
+            const bool subthreshold =
+                pmos ? (vov_n >= 0.0) : (vov_n <= 0.0);
+            region_sat[ref] = !subthreshold &&
+                              (pmos ? (vds_n <= vov_n) : (vds_n >= vov_n));
+            region_of[ref] = subthreshold
+                                 ? MosRegion::Subthreshold
+                                 : region_sat[ref] ? MosRegion::Saturation
+                                                   : MosRegion::Triode;
             have_region = true;
         }
         if (have_region)
@@ -1326,8 +1331,8 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                                           ? ""
                                           : region == MosRegion::Triode
                                                 ? "   [TRIODE]"
-                                                : region == MosRegion::Cutoff
-                                                      ? "   [CUTOFF]"
+                                                : region == MosRegion::Subthreshold
+                                                      ? "   [SUBTHRESHOLD]"
                                                       : "";
             const bool sq = (s.tech.dc_mode == DcMode::SquareLaw);
             rep += "  " + ref + ": Vgs = " + pretty(dc_value(dc.vgs[ref])) +
@@ -1336,7 +1341,11 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                    pretty(dc_value(dc.vov[ref], false)) +
                    ", Id = " + pretty(dc_value(dc.id[ref])) + " region=" +
                    mos_region_name(region) + region_mark + "\n";
-            if (s.tech.dc_mode == DcMode::SquareLaw) {
+            if (region == MosRegion::Subthreshold) {
+                rep += std::string("      relation: Id = uCox*(W/L)*(n*Vt)^2 * "
+                                   "exp((Vgs - ") +
+                       th + ")/(n*Vt)) * (1 - exp(-Vds/Vt))\n";
+            } else if (s.tech.dc_mode == DcMode::SquareLaw) {
                 if (in_triode)
                     rep += std::string("      relation: Id = uCox*(W/L)*((Vgs - ") +
                            th + ")*Vds - Vds^2/2)\n";
@@ -3500,7 +3509,7 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
 // Numeric transient. The DC solve at t=0 sets the initial capacitor voltages
 // and inductor currents; every following step is a backward-Euler Newton solve.
 // The MOSFET equations are the same region-aware equations used by the DC
-// solver, so switching between cutoff, triode and saturation is resolved inside
+// solver, so switching between subthreshold, triode and saturation is resolved inside
 // each Newton iteration.
 // ---------------------------------------------------------------------------
 CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
