@@ -1251,6 +1251,84 @@ std::string hd_hand_dc_report(const Circuit& c) {
     return o.str();
 }
 
+// LaTeX twin of the hand report, for the Math tab. The report tab carries the
+// derivation in prose/ASCII; the Math tab must not be a single "see the report"
+// placeholder when the whole point is to read the bias equations.
+std::string hd_hand_dc_latex(const Circuit& c) {
+    HandMirror m;
+    if (!hd_detect_mirror(c, m)) return {};
+
+    auto nm = [](const std::string& s) { return "\\mathrm{" + s + "}"; };
+    auto vn = [&](const std::string& s) { return "V_{" + nm(s) + "}"; };
+    auto wl = [&](const Component& d) {
+        return "\\left(\\frac{W}{L}\\right)_{" + nm(d.ref) + "}";
+    };
+    auto ref_latex = [&]() {
+        const std::string top = m.cascode && m.ref_cas
+                                    ? m.ref_cas->nodes[0]
+                                    : m.nref;
+        if (m.ref_src->kind == Kind::R)
+            return "\\frac{" + vn(m.supply) + "-" + vn(top) + "}{" +
+                   nm(m.ref_src->ref) + "}";
+        return "I_{" + nm(m.ref_src->ref) + "}";
+    };
+
+    std::ostringstream o;
+    o << "\\text{Hand DC analysis (from the rails inward)}\n";
+    o << vn(m.supply) << "=V_{DD},\\qquad " << vn(m.ground) << "=0\n";
+    o << "I_{REF}=" << ref_latex() << "\n";
+
+    if (!m.cascode) {
+        o << "\\text{Reference leg}\n";
+        o << "V_{GS," << nm(m.ref->ref) << "}=" << vn(m.nref) << "\n";
+        o << "I_{REF}=\\frac{1}{2}\\mu_n C_{ox}" << wl(*m.ref)
+          << "\\left(V_{GS," << nm(m.ref->ref) << "}-V_{thn}\\right)^2\n";
+        o << "V_{GS," << nm(m.ref->ref) << "}=V_{thn}+\\sqrt{\\frac{2I_{REF}}"
+          << "{\\mu_n C_{ox}" << wl(*m.ref) << "}}\n";
+        o << "\\text{Mirror}\n";
+        o << "V_{GS," << nm(m.out->ref) << "}=V_{GS,"
+          << nm(m.ref->ref) << "}\n";
+        o << "\\frac{I_{OUT}}{I_{REF}}=\\frac{" << wl(*m.out) << "}{"
+          << wl(*m.ref) << "}\n";
+        o << "\\text{Output branch}\n";
+        o << vn(m.nout) << "=V_{DD}-I_{OUT}" << nm(m.load->ref) << "\n";
+        o << "\\text{Saturation checks}\n";
+        o << "V_{DS," << nm(m.ref->ref) << "}=" << vn(m.nref)
+          << "\\ge V_{GS," << nm(m.ref->ref) << "}-V_{thn}\n";
+        o << "V_{DS," << nm(m.out->ref) << "}=" << vn(m.nout)
+          << "\\ge V_{GS," << nm(m.ref->ref) << "}-V_{thn}\n";
+    } else {
+        o << "\\text{Reference stack}\n";
+        o << "V_{GS," << nm(m.ref->ref) << "}="
+          << vn(m.ref->nodes[0]) << "\n";
+        o << "V_{GS," << nm(m.ref_cas->ref) << "}="
+          << vn(m.ref_cas->nodes[0]) << "-" << vn(m.ref_cas->nodes[2])
+          << "\n";
+        o << "I_{REF}=\\frac{1}{2}\\mu_n C_{ox}" << wl(*m.ref)
+          << "\\left(V_{GS," << nm(m.ref->ref) << "}-V_{thn}\\right)^2\n";
+        o << "I_{REF}=\\frac{1}{2}\\mu_n C_{ox}" << wl(*m.ref_cas)
+          << "\\left(V_{GS," << nm(m.ref_cas->ref)
+          << "}-V_{thn}\\right)^2\n";
+        o << vn(m.ref->nodes[0]) << "=V_{thn}+\\sqrt{\\frac{2I_{REF}}"
+          << "{\\mu_n C_{ox}" << wl(*m.ref) << "}}\n";
+        o << vn(m.ref_cas->nodes[0]) << "=" << vn(m.ref->nodes[0])
+          << "+V_{thn}+\\sqrt{\\frac{2I_{REF}}{\\mu_n C_{ox}"
+          << wl(*m.ref_cas) << "}}\n";
+        o << "\\text{Output stack}\n";
+        o << "\\frac{I_{OUT}}{I_{REF}}=\\frac{" << wl(*m.out) << "}{"
+          << wl(*m.ref) << "}=\\frac{" << wl(*m.out_cas) << "}{"
+          << wl(*m.ref_cas) << "}\n";
+        o << vn(m.nout) << "=V_{DD}-I_{OUT}" << nm(m.load->ref) << "\n";
+        o << "\\text{Headroom}\n";
+        o << vn(m.nout) << "\\ge V_{ov," << nm(m.out->ref)
+          << "}+V_{ov," << nm(m.out_cas->ref) << "}\n";
+        o << "R_{out}\\approx g_{m," << nm(m.out_cas->ref) << "}r_{o,"
+          << nm(m.out_cas->ref) << "}r_{o," << nm(m.out->ref) << "}\n";
+    }
+    o << "\\text{All devices assumed in saturation.}\n";
+    return o.str();
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -1310,8 +1388,30 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
             cr.text = "Hand DC current mirror";
             cr.summary = cr.text;
             cr.latex.clear();
-            cr.latex_report =
-                "\\text{Hand DC equations are shown in the Report tab.}\n";
+            std::string lr = hd_hand_dc_latex(c);
+            if (nr.ok) {
+                lr += "\\text{Numerical operating point}\n";
+                for (const auto& nv : nr.node_v) {
+                    if (nv.first == "0") continue;
+                    char b[160];
+                    std::snprintf(b, sizeof(b),
+                                  "V_{\\mathrm{%s}}=%.6g\\,\\mathrm{V}\n",
+                                  nv.first.c_str(), nv.second);
+                    lr += b;
+                }
+                for (const auto& op : nr.mos) {
+                    char b[224];
+                    std::snprintf(b, sizeof(b),
+                                  "I_{\\mathrm{%s}}=%.6g\\,\\mathrm{A},\\quad "
+                                  "\\text{region}=\\text{%s}\n",
+                                  op.ref.c_str(), op.id,
+                                  mos_region_name(op.region));
+                    lr += b;
+                }
+            }
+            cr.latex_report = lr.empty()
+                ? "\\text{Hand DC equations are shown in the Report tab.}\n"
+                : lr;
             return cr;
         }
     }
