@@ -368,6 +368,7 @@ std::string geometry() {
            << (c.sum_subtract_b ? "true" : "false");
         js << ",\"prefix\":" << q(syms::ref_prefix(c.kind));
         js << ",\"show_ref\":" << (c.show_ref ? "true" : "false");
+        js << ",\"show_value\":" << (c.show_value ? "true" : "false");
         js << ",\"ref_font_size\":" << c.ref_font_size;
         // Cosmetic text/port notes carry their content in `value` and their
         // presentation in these fields. They are ignored by the analysis.
@@ -426,8 +427,11 @@ std::string geometry() {
                 js << "{\"name\":" << q(pd.name) << ",\"text\":" << q(txt)
                    << ",\"unit\":" << q(pd.unit) << ",\"parasitic\":"
                    << (pd.parasitic ? "true" : "false") << ",\"on\":"
-                   << (c.param_enabled(pd.name) ? "true" : "false") << ",\"desc\":"
-                   << q(pd.desc) << "}";
+                   << (c.param_enabled(pd.name) ? "true" : "false")
+                   << ",\"show\":"
+                   << (c.param_show.count(pd.name) && c.param_show.at(pd.name)
+                           ? "true" : "false")
+                   << ",\"desc\":" << q(pd.desc) << "}";
             }
             js << "]";
         }
@@ -754,6 +758,13 @@ const char* envlp_doc_set(const char* ops_json) {
                 c.show_ref = getb(o, "on", true);
             }
             g_doc.dirty = true;
+        } else if (op == "show_value") {
+            const std::string ref = get(o, "ref");
+            for (auto& c : g_doc.circuit.comps) {
+                if (c.ref != ref) continue;
+                c.show_value = getb(o, "on", false);
+            }
+            g_doc.dirty = true;
         } else if (op == "ref_font") {
             const std::string ref = get(o, "ref");
             for (auto& c : g_doc.circuit.comps) {
@@ -977,6 +988,13 @@ const char* envlp_doc_set(const char* ops_json) {
             for (auto& c : g_doc.circuit.comps) {
                 if (c.ref != ref) continue;
                 c.param_on[get(o, "name")] = getb(o, "on", true);
+            }
+            g_doc.dirty = true;
+        } else if (op == "param_show") {
+            const std::string ref = get(o, "ref");
+            for (auto& c : g_doc.circuit.comps) {
+                if (c.ref != ref) continue;
+                c.param_show[get(o, "name")] = getb(o, "on", false);
             }
             g_doc.dirty = true;
         } else if (op == "note") {

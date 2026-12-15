@@ -2382,6 +2382,7 @@ std::string Document::serialize() const {
               << " underline=\"" << xml_bool(c.note_underline) << "\"";
         }
         if (!c.show_ref) o << " show-ref=\"false\"";
+        if (c.show_value) o << " show-value=\"true\"";
         if (c.ref_font_size != 16)
             o << " ref-font-size=\"" << c.ref_font_size << "\"";
         if (!c.poly_coeffs.empty()) {
@@ -2435,6 +2436,7 @@ std::string Document::serialize() const {
         for (const auto& kv : c.param_on) pnames.insert(kv.first);
         for (const auto& kv : c.param_text) pnames.insert(kv.first);
         for (const auto& kv : c.param_db) pnames.insert(kv.first);
+        for (const auto& kv : c.param_show) pnames.insert(kv.first);
         for (const auto& p : pnames)
             o << "        <parameter name=\"" << xml_escape(p)
               << "\" enabled=\"" << xml_bool(c.param_enabled(p))
@@ -2442,6 +2444,8 @@ std::string Document::serialize() const {
               << xml_escape(c.param_text.count(p) ? c.param_text.at(p)
                                                   : std::string())
               << "\" db=\"" << (c.param_db.count(p) ? c.param_db.at(p) : 0)
+              << "\" show=\""
+              << xml_bool(c.param_show.count(p) && c.param_show.at(p))
               << "\"/>\n";
         if (!c.mirror_ref.empty())
             o << "        <mirror ref=\"" << xml_escape(c.mirror_ref)
@@ -2616,6 +2620,7 @@ std::string Document::serialize_legacy() const {
         if (!c.mirror_ref.empty())
             o << " mirror=" << c.mirror_ref << " mult=" << c.mirror_num()
               << " den=" << c.mirror_dn();
+        if (c.show_value) o << " show-value=1";
         o << "\n";
         // Emit every parameter the user has touched (a parasitic toggle, an
         // estimate, or a size offset) -- not only the ones with a toggle, so a
@@ -2624,12 +2629,15 @@ std::string Document::serialize_legacy() const {
         for (const auto& kv : c.param_on) pnames.insert(kv.first);
         for (const auto& kv : c.param_text) pnames.insert(kv.first);
         for (const auto& kv : c.param_db) pnames.insert(kv.first);
+        for (const auto& kv : c.param_show) pnames.insert(kv.first);
         for (const auto& p : pnames)
             o << "param " << quote(c.ref) << " " << quote(p) << " "
               << (c.param_enabled(p) ? 1 : 0) << " "
               << quote(c.param_text.count(p) ? c.param_text.at(p)
                                              : std::string())
-              << " " << (c.param_db.count(p) ? c.param_db.at(p) : 0) << "\n";
+              << " " << (c.param_db.count(p) ? c.param_db.at(p) : 0)
+              << " " << (c.param_show.count(p) && c.param_show.at(p) ? 1 : 0)
+              << "\n";
     }
     for (const auto& w : wires) {
         // Format: "wire x,y x,y ... [a=<pin|free>] [b=<pin|free>]"
@@ -2786,6 +2794,7 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.note_italic = parse_bool(x.attr("italic", "false"), false);
             c.note_underline = parse_bool(x.attr("underline", "false"), false);
             c.show_ref = parse_bool(x.attr("show-ref", "true"), true);
+            c.show_value = parse_bool(x.attr("show-value", "false"), false);
             c.ref_font_size = int(node_num(x, "ref-font-size", 16.0));
             c.note_arrow_start =
                 parse_bool(x.attr("arrow-start", "false"), false);
@@ -2853,6 +2862,7 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
                     c.param_on[p] = parse_bool(ch.attr("enabled", "true"), true);
                     c.param_text[p] = ch.attr("value");
                     c.param_db[p] = int(node_num(ch, "db", 0.0));
+                    c.param_show[p] = parse_bool(ch.attr("show", "false"), false);
                 } else if (ch.name == "mirror") {
                     c.mirror_ref = ch.attr("ref");
                     c.mirror_mult = int(node_num(ch, "mult", 1.0));
@@ -3207,6 +3217,8 @@ bool Document::deserialize_legacy(const std::string& data, std::string& err) {
                     c.dc_text = extra.substr(3);
                 } else if (extra.rfind("ac=", 0) == 0) {
                     c.ac_text = extra.substr(3);
+                } else if (extra == "show-value=1") {
+                    c.show_value = true;
                 } else {
                     c.links.push_back(extra);
                 }
@@ -3229,6 +3241,9 @@ bool Document::deserialize_legacy(const std::string& data, std::string& err) {
             c->param_on[name] = son != "0";
             c->param_text[name] = text;
             c->param_db[name] = std::atoi(sdb.c_str());
+            std::string sshow;
+            c->param_show[name] =
+                next_token(line, i, sshow) && sshow != "0";
         } else if (kw == "wire") {
             Wire w;
             std::string t;

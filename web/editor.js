@@ -413,13 +413,17 @@ function componentValue(c) {
                                      : (c.mult > 1 ? ' ×' + c.mult : ''));
 }
 
-// Only the enabled optional parasitics belong on the drawing: "Cgs=100fF"
-// says something a reader of a datasheet would want; gm/W/L would just be
-// clutter.
-function enabledParasitics(c) {
+// The model parameters that belong on the drawing. Enabled parasitics behave
+// as before (shown only while the global Values switch is on), while each
+// parameter's own Show flag can force it on -- for example W and L on a
+// selected MOSFET while every other value is hidden.
+function displayParams(c) {
   const out = [];
   for (const p of c.params || []) {
-    if (!p.parasitic || !p.on || !p.text) continue;
+    if (!p.text) continue;
+    const active = !p.parasitic || p.on;
+    if (!active) continue;
+    if (!p.show && !(ED.showValues && p.parasitic && p.on)) continue;
     const unit = Object.prototype.hasOwnProperty.call(UNIT_TEXT, p.unit)
       ? UNIT_TEXT[p.unit] : (p.unit || '');
     out.push(p.name + '=' + p.text + unit);
@@ -966,11 +970,11 @@ function drawComponents(ctx, doc, wantLayer) {
     // correct again.
     const upright = Math.abs((c.rot || 0) % 180) === 0;
     const horiz = isAmp ? upright : (box[2] - box[0]) >= (box[3] - box[1]);
-    const value = ED.showValues
+    const value = (ED.showValues || c.show_value === true)
       ? ((c.kind === 'IS' || c.kind === 'SBLK') ? (c.poly_text || '')
                                                  : componentValue(c))
       : '';
-    const paras = ED.showValues ? enabledParasitics(c) : [];
+    const paras = displayParams(c);
     const cx = (box[0] + box[2]) / 2;
     const cy = (box[1] + box[3]) / 2;
     ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
@@ -2507,9 +2511,20 @@ function renderProps() {
     } else if (c.has_value) {
       // Only the kinds whose single value is meaningful get this row: a
       // nullor, transistor, diode, transformer or coupling marker does not.
-      row(c.value_label || 'Value', siField(c.value || '', (t) =>
+      const valueWrap = document.createElement('label');
+      valueWrap.className = 'refshow';
+      valueWrap.appendChild(siField(c.value || '', (t) =>
         docSet([{ op: 'value', ref: ref, field: 'value', text: t }]),
         c.value_unit));
+      const showValue = document.createElement('input');
+      showValue.type = 'checkbox';
+      showValue.checked = !!c.show_value;
+      showValue.title = 'Show this value even when Values is off';
+      showValue.addEventListener('change', () =>
+        docSet([{ op: 'show_value', ref: ref, on: showValue.checked }]));
+      valueWrap.appendChild(showValue);
+      valueWrap.appendChild(document.createTextNode(' Show'));
+      row(c.value_label || 'Value', valueWrap);
     }
 
     // copies: only real electrical components can be copied/ratioed.
@@ -2613,6 +2628,19 @@ function renderProps() {
             docSet([{ op: 'param', ref: ref, name: p.name, text: String(v) }]);
           });
         }
+        const show = document.createElement('input');
+        show.type = 'checkbox';
+        show.checked = !!p.show;
+        show.disabled = p.parasitic && !p.on;
+        show.title = 'Show ' + p.name + ' on the drawing even when Values is off';
+        show.addEventListener('change', () =>
+          docSet([{ op: 'param_show', ref: ref, name: p.name,
+                    on: show.checked }]));
+        const showWrap = document.createElement('label');
+        showWrap.className = 'refshow';
+        showWrap.appendChild(show);
+        showWrap.appendChild(document.createTextNode(' Show'));
+        d.appendChild(showWrap);
         host.appendChild(d);
       }
     }

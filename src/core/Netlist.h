@@ -163,6 +163,9 @@ struct Component {
     // Summing junction: subtract input B instead of adding it.
     bool sum_subtract_b = false;
     bool show_ref = true;                 // draw the reference designator
+    // Force this component's main value onto the drawing even when the global
+    // Values switch is off.
+    bool show_value = false;
     int ref_font_size = 16;               // reference designator size (px/pt)
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps
     // Independent V/I sources carry a DC value and an AC value, used by the
@@ -174,6 +177,9 @@ struct Component {
     std::map<std::string, bool> param_on;          // parasitic toggles
     std::map<std::string, std::string> param_text; // per-parameter estimate
     std::map<std::string, int> param_db;           // per-parameter 10 dB offset
+    // Force this parameter's "name=value" onto the drawing even when the
+    // global Values switch is off (e.g. W and L on selected MOSFETs).
+    std::map<std::string, bool> param_show;
     std::vector<std::string> links;      // K: the two coupled inductors
     // Device multiplicity / mirroring (MOSFETs and BJTs only):
     //   mirror_ref: the ref of the unit device this one is a copy of ("" = it
