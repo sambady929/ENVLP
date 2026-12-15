@@ -155,6 +155,71 @@ MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) 
     return e;
 }
 
+MosEval eval_mos_locked(const MosModel& m, double w, double l, double vgs,
+                        double vds, MosRegion region) {
+    MosEval e;
+    const double sgn = m.pmos ? -1.0 : 1.0;
+    const double Vgs = sgn * vgs;
+    const double Vds = sgn * vds;
+    const double W = std::max(w, 1e-12);
+    const double L = std::max(l, 1e-12);
+    const double Vth = std::fabs(m.vto);
+    const double Vov = Vgs - Vth;
+    const double k = m.kp * W / L;
+    e.vov = sgn * Vov;
+    e.region = region;
+    e.saturated = region == MosRegion::Saturation;
+
+    constexpr double kVt = 0.025852;
+    constexpr double kSubSlope = 1.35;
+    if (region == MosRegion::Subthreshold) {
+        const double nvt = kSubSlope * kVt;
+        const double exp_gate =
+            std::exp(std::max(-80.0, std::min(80.0, Vov / nvt)));
+        const double exp_drain =
+            std::exp(std::max(-40.0, std::min(40.0, -Vds / kVt)));
+        const double ispec = k * nvt * nvt;
+        e.id = ispec * exp_gate * (1.0 - exp_drain);
+        e.gm = e.id / nvt;
+        e.gds = ispec * exp_gate * exp_drain / kVt;
+        e.id *= sgn;
+        return e;
+    }
+
+    const double lam = 1.0 + m.lambda * std::max(Vds, 0.0);
+    if (m.level >= 3) {
+        const double Vth_eff = Vth - m.eta * Vds;
+        const double Vov3 = Vgs - Vth_eff;
+        const double denom = std::max(0.01, 1.0 + m.theta * Vov3);
+        const double vdsat = std::max(1e-6, Vov3 / denom);
+        if (region == MosRegion::Saturation) {
+            const double id0 = 0.5 * k * Vov3 * Vov3 / denom;
+            e.id = id0 * lam;
+            e.gm = k * Vov3 / (denom * denom) * lam;
+            e.gds = id0 * m.lambda;
+        } else {
+            const double f = Vds / vdsat;
+            e.id = 0.5 * k * Vov3 * Vov3 / denom *
+                   (2.0 * f - f * f) * lam;
+            e.gm = 0.9 * e.id / std::max(Vov3, 1e-6);
+            e.gds = e.id / std::max(Vds, 1e-9);
+        }
+    } else {
+        if (region == MosRegion::Saturation) {
+            e.id = 0.5 * k * Vov * Vov * lam;
+            e.gm = k * Vov * lam;
+            e.gds = 0.5 * k * Vov * Vov * m.lambda;
+        } else {
+            e.id = k * (Vov - 0.5 * Vds) * Vds * lam;
+            e.gm = k * Vds * lam;
+            e.gds = k * (Vov - Vds) * lam +
+                    k * (Vov - 0.5 * Vds) * Vds * m.lambda;
+        }
+    }
+    e.id *= sgn;
+    return e;
+}
+
 NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
                                  const MosModel& pmos_model, double vdd) {
     NumericDcResult out;
@@ -756,12 +821,21 @@ TransientResult solve_transient_numeric(const Circuit& c,
     for (auto& cap : caps)
         cap.vprev = node_v(cap.a, x) - node_v(cap.b, x);
 
+    // Region lock: the DC operating point decides each device's region, and
+    // that region (not the instantaneous bias) selects the equation for the
+    // entire transient. This is the back-of-envelope model used for hand
+    // analysis; it deliberately does not switch regions mid-run.
+    std::vector<MosRegion> locked_regions;
+    locked_regions.reserve(dc.mos.size());
+    for (const auto& op : dc.mos) locked_regions.push_back(op.region);
+
     auto make_point = [&](double t, const std::vector<double>& xx) {
         TransientPoint p;
         p.t = t;
         for (size_t i = 0; i < nodes.size(); ++i) p.node_v[nodes[i]] = xx[i];
         for (int k = 0; k < nb; ++k)
             p.branch_i[branches[k].ref] = xx[nodes.size() + k];
+        int mi = 0;
         for (const auto& cc : c.comps) {
             if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS) continue;
             const MosModel& mm = (cc.kind == Kind::NMOS) ? nmos_model
@@ -770,9 +844,14 @@ TransientResult solve_transient_numeric(const Circuit& c,
                       S = N(cc.nodes[2]);
             const double vgs = node_v(G, xx) - node_v(S, xx);
             const double vds = node_v(D, xx) - node_v(S, xx);
-            MosEval e = eval_mos(mm, cc.param_estimate("W"),
-                                 cc.param_estimate("L"), vgs, vds);
+            const MosRegion region = mi < int(locked_regions.size())
+                                         ? locked_regions[mi]
+                                         : MosRegion::Saturation;
+            MosEval e = eval_mos_locked(mm, cc.param_estimate("W"),
+                                        cc.param_estimate("L"), vgs, vds,
+                                        region);
             p.mos_region[cc.ref] = e.region;
+            ++mi;
         }
         return p;
     };
@@ -853,6 +932,7 @@ TransientResult solve_transient_numeric(const Circuit& c,
                     F[row] += vl - req * xx[row] + req * br.iprev;
                 }
             }
+            int mi = 0;
             for (const auto& cc : c.comps) {
                 if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS) continue;
                 const MosModel& mm = (cc.kind == Kind::NMOS) ? nmos_model
@@ -861,8 +941,13 @@ TransientResult solve_transient_numeric(const Circuit& c,
                           S = N(cc.nodes[2]);
                 const double vgs = node_v(G, xx) - node_v(S, xx);
                 const double vds = node_v(D, xx) - node_v(S, xx);
-                MosEval e = eval_mos(mm, cc.param_estimate("W"),
-                                     cc.param_estimate("L"), vgs, vds);
+                const MosRegion region = mi < int(locked_regions.size())
+                                             ? locked_regions[mi]
+                                             : MosRegion::Saturation;
+                MosEval e = eval_mos_locked(mm, cc.param_estimate("W"),
+                                            cc.param_estimate("L"), vgs, vds,
+                                            region);
+                ++mi;
                 auto stamp_vccs = [&](int op, int on, int cp, int cn,
                                       double gg) {
                     if (op >= 0) {

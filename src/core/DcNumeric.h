@@ -25,6 +25,11 @@ struct MosEval {
 
 MosEval eval_mos(const MosModel& m, double w, double l, double vgs,
                  double vds);
+// Evaluate the transistor using a region selected once from the DC operating
+// point. The equation stays nonlinear, but the region does not change during
+// the transient (the back-of-envelope "locked region" model).
+MosEval eval_mos_locked(const MosModel& m, double w, double l, double vgs,
+                        double vds, MosRegion region);
 
 // One MOSFET's numeric operating point from the DC solve.
 struct MosOpPoint {

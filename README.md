@@ -34,11 +34,12 @@ uploaded to the site being embedded into.
   differential / common-mode gain (Adm, Acm, CMRR).
 - **DC / transient device regions**: the numeric DC solve uses subthreshold,
   triode and saturation equations per MOSFET and reports each device's region.
-  Transient analysis is a numeric backward-Euler solve that re-evaluates the
-  region inside every Newton iteration, so switching between regions is
-  captured over time. Source waveforms use a selected type (DC, step, pulse,
-  sine or piecewise-linear points); `PULSE(...)`, `SIN(...)`, `PWL(...)`,
-  `STEP(...)`, `DC value` and plain numbers are the internal forms.
+  Transient analysis locks those regions from the DC operating point and keeps
+  the nonlinear region equation for the whole run (the back-of-envelope model);
+  it does not switch regions mid-transient. Source waveforms use a selected
+  type (DC, step, pulse, sine or piecewise-linear points); `PULSE(...)`,
+  `SIN(...)`, `PWL(...)`, `STEP(...)`, `DC value` and plain numbers are the
+  internal forms.
 - **Input impedance** is the input source's own response (the EET view): a
   current source gives the voltage across it, a voltage source the current
   through it, so only a source — not an output — is needed.

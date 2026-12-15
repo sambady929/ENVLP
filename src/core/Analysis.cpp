@@ -3523,9 +3523,10 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
 // ---------------------------------------------------------------------------
 // Numeric transient. The DC solve at t=0 sets the initial capacitor voltages
 // and inductor currents; every following step is a backward-Euler Newton solve.
-// The MOSFET equations are the same region-aware equations used by the DC
-// solver, so switching between subthreshold, triode and saturation is resolved inside
-// each Newton iteration.
+// The MOSFET regions are selected once from the initial DC operating point and
+// then locked for the whole transient. This is the back-of-envelope model: the
+// region equation stays nonlinear, but a device is not allowed to switch from
+// saturation to triode/subthreshold mid-run.
 // ---------------------------------------------------------------------------
 CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
     CardResult cr;
@@ -3638,35 +3639,12 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
     cr.report += b;
     cr.values.push_back({label, eng::format_si(value_at(last), 8)});
     if (!last.mos_region.empty()) {
-        cr.report += "\nDevice regions at the final time:\n";
+        cr.report += "\nDevice regions (locked from DC):\n";
         for (const auto& kv : last.mos_region) {
             cr.report += "  " + kv.first + ": " +
                          std::string(mos_region_name(kv.second)) + "\n";
             cr.values.push_back({"region(" + kv.first + ")",
                                  mos_region_name(kv.second)});
-        }
-        // Region transitions make a switching transient readable without
-        // scanning the raw samples.
-        std::map<std::string, MosRegion> prev;
-        std::vector<std::string> changes;
-        for (const auto& p : tr.points) {
-            for (const auto& kv : p.mos_region) {
-                auto it = prev.find(kv.first);
-                if (it == prev.end() || it->second != kv.second) {
-                    char c[128];
-                    std::snprintf(c, sizeof(c), "  %s: %s -> %s at t = %.6g s",
-                                  kv.first.c_str(),
-                                  it == prev.end() ? "start"
-                                                   : mos_region_name(it->second),
-                                  mos_region_name(kv.second), p.t);
-                    changes.push_back(c);
-                    prev[kv.first] = kv.second;
-                }
-            }
-        }
-        if (!changes.empty()) {
-            cr.report += "\nRegion transitions:\n";
-            for (const auto& c : changes) cr.report += c + "\n";
         }
     }
     // For a linear first-order network driven by a STEP, add the closed-form
