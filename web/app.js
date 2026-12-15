@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '117';
+const BUILD = '121';
 
 const $ = (id) => document.getElementById(id);
 
@@ -953,6 +953,76 @@ const ANALYSIS_DEMOS = [
       $('uncox').value = '200e-6';
       $('upcox').value = '100e-6';
       $('assume_sat').checked = false;
+      $('dc_mode').value = '2';
+      applyKind();
+      setTimeout(frameAll, 30);
+      run();
+    },
+  },
+  {
+    name: 'Current mirror — DC',
+    run: () => {
+      const xml = `<envlp version="2"><netlist><components>
+<component id="VDD1" kind="VDD" value="" size-db="0"><pin name="VDD" net="vdd"/></component>
+<component id="RREF" kind="R" value="10k" size-db="0"><pin name="a" net="vdd"/><pin name="b" net="n1"/></component>
+<component id="M1" kind="NMOS" value="" size-db="0"><pin name="D" net="n1"/><pin name="G" net="n1"/><pin name="S" net="0"/><parameter name="W" enabled="true" value="10u" db="0"/><parameter name="L" enabled="true" value="1u" db="0"/></component>
+<component id="M2" kind="NMOS" value="" size-db="0"><pin name="D" net="out"/><pin name="G" net="n1"/><pin name="S" net="0"/><parameter name="W" enabled="true" value="10u" db="0"/><parameter name="L" enabled="true" value="1u" db="0"/></component>
+<component id="RL" kind="R" value="10k" size-db="0"><pin name="a" net="vdd"/><pin name="b" net="out"/></component>
+<component id="G1" kind="GND" value="" size-db="0"><pin name="GND" net="0"/></component>
+</components></netlist><schematic><placements>
+<placement ref="VDD1" x="450" y="80" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="RREF" x="450" y="150" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="M1" x="450" y="260" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="M2" x="580" y="260" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="RL" x="580" y="150" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="G1" x="450" y="380" rot="0" flip-h="false" flip-v="false"/>
+</placements><wires/><labels/></schematic></envlp>`;
+      docOpen(xml);
+      $('kind').value = 'DC';
+      $('output').value = 'V(out)';
+      $('vdd').value = '3.3';
+      $('vthn').value = '0.5';
+      $('vthp').value = '0.5';
+      $('uncox').value = '200e-6';
+      $('upcox').value = '100e-6';
+      $('assume_sat').checked = true;
+      $('dc_mode').value = '2';
+      applyKind();
+      setTimeout(frameAll, 30);
+      run();
+    },
+  },
+  {
+    name: 'Cascode mirror — DC',
+    run: () => {
+      const xml = `<envlp version="2"><netlist><components>
+<component id="VDD1" kind="VDD" value="" size-db="0"><pin name="VDD" net="vdd"/></component>
+<component id="RREF" kind="R" value="10k" size-db="0"><pin name="a" net="vdd"/><pin name="b" net="n2"/></component>
+<component id="M1" kind="NMOS" value="" size-db="0"><pin name="D" net="n1"/><pin name="G" net="n1"/><pin name="S" net="0"/><parameter name="W" enabled="true" value="10u" db="0"/><parameter name="L" enabled="true" value="1u" db="0"/></component>
+<component id="M3" kind="NMOS" value="" size-db="0"><pin name="D" net="n2"/><pin name="G" net="n2"/><pin name="S" net="n1"/><parameter name="W" enabled="true" value="10u" db="0"/><parameter name="L" enabled="true" value="1u" db="0"/></component>
+<component id="M2" kind="NMOS" value="" size-db="0"><pin name="D" net="mid"/><pin name="G" net="n1"/><pin name="S" net="0"/><parameter name="W" enabled="true" value="10u" db="0"/><parameter name="L" enabled="true" value="1u" db="0"/></component>
+<component id="M4" kind="NMOS" value="" size-db="0"><pin name="D" net="out"/><pin name="G" net="n2"/><pin name="S" net="mid"/><parameter name="W" enabled="true" value="10u" db="0"/><parameter name="L" enabled="true" value="1u" db="0"/></component>
+<component id="RL" kind="R" value="10k" size-db="0"><pin name="a" net="vdd"/><pin name="b" net="out"/></component>
+<component id="G1" kind="GND" value="" size-db="0"><pin name="GND" net="0"/></component>
+</components></netlist><schematic><placements>
+<placement ref="VDD1" x="450" y="60" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="RREF" x="450" y="130" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="M3" x="450" y="230" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="M1" x="450" y="340" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="M4" x="600" y="230" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="M2" x="600" y="340" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="RL" x="600" y="120" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="G1" x="450" y="440" rot="0" flip-h="false" flip-v="false"/>
+</placements><wires/><labels/></schematic></envlp>`;
+      docOpen(xml);
+      $('kind').value = 'DC';
+      $('output').value = 'V(out)';
+      $('vdd').value = '3.3';
+      $('vthn').value = '0.5';
+      $('vthp').value = '0.5';
+      $('uncox').value = '200e-6';
+      $('upcox').value = '100e-6';
+      $('assume_sat').checked = true;
       $('dc_mode').value = '2';
       applyKind();
       setTimeout(frameAll, 30);

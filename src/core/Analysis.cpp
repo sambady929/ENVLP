@@ -1025,6 +1025,235 @@ static std::string dc_order(const std::string& s) {
 }
 
 // ---------------------------------------------------------------------------
+// Hand-analysis DC report for the canonical current mirror / cascode mirror.
+//
+// The full symbolic MNA answer is exact but reads like a determinant. A
+// designer starts at the rails instead: the reference leg sets VGS, the mirror
+// copies that VGS, and the output branch follows from KCL. This section is
+// deliberately small and only appears when that topology is recognised.
+// ---------------------------------------------------------------------------
+namespace {
+
+std::string hd_node_eq(const std::string& n) { return "V(" + n + ")"; }
+
+const Component* hd_res_between(const Circuit& c, const std::string& a,
+                                const std::string& b) {
+    for (const auto& x : c.comps) {
+        if (x.kind != Kind::R) continue;
+        if ((x.nodes[0] == a && x.nodes[1] == b) ||
+            (x.nodes[0] == b && x.nodes[1] == a))
+            return &x;
+    }
+    return nullptr;
+}
+
+const Component* hd_isrc_between(const Circuit& c, const std::string& a,
+                                 const std::string& b) {
+    for (const auto& x : c.comps) {
+        if (x.kind != Kind::I) continue;
+        if ((x.nodes[0] == a && x.nodes[1] == b) ||
+            (x.nodes[0] == b && x.nodes[1] == a))
+            return &x;
+    }
+    return nullptr;
+}
+
+std::string hd_wl(const Component& d) {
+    return "(" + d.ref + ": W/L)";
+}
+
+struct HandMirror {
+    bool cascode = false;
+    std::string supply, ground, nref, nout, nmid;
+    const Component* ref = nullptr;
+    const Component* out = nullptr;
+    const Component* ref_cas = nullptr;
+    const Component* out_cas = nullptr;
+    const Component* ref_src = nullptr;
+    const Component* load = nullptr;
+};
+
+bool hd_detect_mirror(const Circuit& c, HandMirror& m) {
+    m.ground = "0";
+    for (const auto& x : c.comps) {
+        if (x.kind == Kind::VDD && !x.nodes.empty()) {
+            m.supply = x.nodes[0];
+            break;
+        }
+    }
+    if (m.supply.empty()) {
+        for (const auto& x : c.comps)
+            for (const auto& n : x.nodes)
+                if (n == "VDD" || n == "vdd") m.supply = n;
+    }
+    if (m.supply.empty()) return false;
+
+    auto is_nmos = [](const Component& x) { return x.kind == Kind::NMOS; };
+    auto find_ref = [&](const std::string& node) -> const Component* {
+        const Component* r = hd_res_between(c, m.supply, node);
+        return r ? r : hd_isrc_between(c, m.supply, node);
+    };
+
+    // Cascode first: a diode-connected bottom device, a diode-connected
+    // cascode above it, and a matching output stack.
+    for (const auto& a : c.comps) {
+        if (!is_nmos(a) || a.nodes[0] != a.nodes[1] ||
+            a.nodes[2] != m.ground) continue;
+        for (const auto& t : c.comps) {
+            if (!is_nmos(t) || t.nodes[0] != t.nodes[1] ||
+                t.nodes[2] != a.nodes[0]) continue;
+            const Component* rs = find_ref(t.nodes[0]);
+            if (!rs) continue;
+            for (const auto& b : c.comps) {
+                if (!is_nmos(b) || b.nodes[1] != a.nodes[0] ||
+                    b.nodes[2] != m.ground || b.nodes[0] == a.nodes[0])
+                    continue;
+                for (const auto& u : c.comps) {
+                    if (!is_nmos(u) || u.nodes[1] != t.nodes[0] ||
+                        u.nodes[2] != b.nodes[0] ||
+                        u.nodes[0] == t.nodes[0])
+                        continue;
+                    const Component* rl =
+                        hd_res_between(c, m.supply, u.nodes[0]);
+                    if (!rl) continue;
+                    m.cascode = true;
+                    m.nref = a.nodes[0];
+                    m.nout = u.nodes[0];
+                    m.nmid = b.nodes[0];
+                    m.ref = &a;
+                    m.ref_cas = &t;
+                    m.out = &b;
+                    m.out_cas = &u;
+                    m.ref_src = rs;
+                    m.load = rl;
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Simple mirror: diode-connected reference, same gate/source output, and
+    // a load on the output drain.
+    for (const auto& a : c.comps) {
+        if (!is_nmos(a) || a.nodes[0] != a.nodes[1] ||
+            a.nodes[2] != m.ground) continue;
+        const Component* rs = find_ref(a.nodes[0]);
+        if (!rs) continue;
+        for (const auto& b : c.comps) {
+            if (!is_nmos(b) || b.ref == a.ref ||
+                b.nodes[1] != a.nodes[0] || b.nodes[2] != m.ground)
+                continue;
+            const Component* rl = hd_res_between(c, m.supply, b.nodes[0]);
+            if (!rl) continue;
+            m.nref = a.nodes[0];
+            m.nout = b.nodes[0];
+            m.ref = &a;
+            m.out = &b;
+            m.ref_src = rs;
+            m.load = rl;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string hd_ref_current(const HandMirror& m) {
+    const std::string top = m.cascode && m.ref_cas
+                                ? m.ref_cas->nodes[0]
+                                : m.nref;
+    if (m.ref_src->kind == Kind::R)
+        return "(" + hd_node_eq(m.supply) + " - " + hd_node_eq(top) +
+               ")/" + m.ref_src->ref;
+    return "I(" + m.ref_src->ref + ")";
+}
+
+std::string hd_hand_dc_report(const Circuit& c) {
+    HandMirror m;
+    if (!hd_detect_mirror(c, m)) return {};
+
+    std::ostringstream o;
+    o << "Hand DC analysis ("
+      << (m.cascode ? "cascode current mirror" : "current mirror")
+      << ", from the rails inward):\n";
+    o << "  " << hd_node_eq(m.supply) << " = VDD,   "
+      << hd_node_eq(m.ground) << " = 0\n";
+    o << "  IREF = " << hd_ref_current(m) << "\n\n";
+
+    if (!m.cascode) {
+        o << "Reference leg:\n";
+        o << "  VGS(" << m.ref->ref << ") = " << hd_node_eq(m.nref) << "\n";
+        o << "  IREF = 1/2*unCox*" << hd_wl(*m.ref) << "*(VGS("
+          << m.ref->ref << ") - Vthn)^2\n";
+        o << "  => VGS(" << m.ref->ref
+          << ") = Vthn + sqrt(2*IREF/(unCox*" << hd_wl(*m.ref) << "))\n\n";
+        o << "Mirror:\n";
+        o << "  VGS(" << m.out->ref << ") = VGS(" << m.ref->ref << ")\n";
+        o << "  IOUT = 1/2*unCox*" << hd_wl(*m.out) << "*(VGS("
+          << m.ref->ref << ") - Vthn)^2\n";
+        o << "  IOUT/IREF = " << hd_wl(*m.out) << "/" << hd_wl(*m.ref)
+          << "\n";
+        if (m.ref_src->kind == Kind::I) {
+            o << "  I(" << m.ref->ref << ") = " << m.ref_src->ref << "\n";
+            if (m.out->mirror_ref == m.ref->ref) {
+                const int mult = m.out->mirror_num();
+                if (mult > 1)
+                    o << "  I(" << m.out->ref << ") = " << mult << "*"
+                      << m.ref_src->ref << "\n";
+            }
+        }
+        o << "\nOutput branch:\n";
+        o << "  V(" << m.nout << ") = VDD - IOUT*" << m.load->ref << "\n\n";
+        o << "Region assumptions (DC):\n";
+        o << "  " << m.ref->ref << ": VDS = VGS(" << m.ref->ref
+          << ") >= VGS(" << m.ref->ref << ") - Vthn  (saturation)\n";
+        o << "  " << m.out->ref << ": VDS = V(" << m.nout
+          << ") >= VGS(" << m.ref->ref << ") - Vthn  (saturation)\n";
+    } else {
+        o << "Reference stack:\n";
+        o << "  VGS(" << m.ref->ref << ") = "
+          << hd_node_eq(m.ref->nodes[0]) << "\n";
+        o << "  VGS(" << m.ref_cas->ref << ") = "
+          << hd_node_eq(m.ref_cas->nodes[0]) << " - "
+          << hd_node_eq(m.ref_cas->nodes[2]) << "\n";
+        o << "  IREF = 1/2*unCox*" << hd_wl(*m.ref) << "*(VGS("
+          << m.ref->ref << ") - Vthn)^2\n";
+        o << "  IREF = 1/2*unCox*" << hd_wl(*m.ref_cas) << "*(VGS("
+          << m.ref_cas->ref << ") - Vthn)^2\n";
+        o << "  => V(" << m.ref->nodes[0]
+          << ") = Vthn + sqrt(2*IREF/(unCox*" << hd_wl(*m.ref)
+          << "))\n";
+        o << "  => V(" << m.ref_cas->nodes[0]
+          << ") = V(" << m.ref->nodes[0]
+          << ") + Vthn + sqrt(2*IREF/(unCox*" << hd_wl(*m.ref_cas)
+          << "))\n\n";
+        o << "Output stack:\n";
+        o << "  VGS(" << m.out->ref << ") = VGS(" << m.ref->ref << ")\n";
+        o << "  VGS(" << m.out_cas->ref << ") = VGS(" << m.ref_cas->ref
+          << ")\n";
+        o << "  IOUT = IREF*" << hd_wl(*m.out) << "/" << hd_wl(*m.ref)
+          << "\n";
+        o << "  IOUT = IREF*" << hd_wl(*m.out_cas) << "/"
+          << hd_wl(*m.ref_cas) << "\n";
+        o << "  V(" << m.nout << ") = VDD - IOUT*" << m.load->ref << "\n\n";
+        o << "Region / headroom:\n";
+        o << "  " << m.out->ref << ": VDS = V(" << m.nmid
+          << ") >= VGS(" << m.ref->ref << ") - Vthn\n";
+        o << "  " << m.out_cas->ref << ": VDS = V(" << m.nout << ") - V("
+          << m.nmid << ") >= VGS(" << m.ref_cas->ref << ") - Vthn\n";
+        o << "  output headroom: V(" << m.nout
+          << ") >= Vov(" << m.out->ref << ") + Vov(" << m.out_cas->ref
+          << ")\n";
+        o << "  Rout ~= gm(" << m.out_cas->ref << ")*ro("
+          << m.out_cas->ref << ")*ro(" << m.out->ref << ")\n";
+    }
+    o << "\nThese are the hand equations; the numerical check follows when the\n"
+         "region check is enabled.\n";
+    return o.str();
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
 CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     CardResult cr;
     cr.kind = AnalysisKind::DC;
@@ -1377,6 +1606,37 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                           op.ref.c_str(), op.vgs, op.vds, op.id,
                           mos_region_name(op.region));
             rep += b;
+        }
+    }
+    {
+        const std::string hand = hd_hand_dc_report(c);
+        if (!hand.empty()) {
+            // For a recognised mirror the rail-inward hand derivation is the
+            // useful answer; do not bury it under the expanded determinant.
+            rep = hand;
+            cr.values.clear();
+            if (have_region_nr && !region_nr.mos.empty()) {
+                rep += "\nNumerical check:\n";
+                for (const auto& op : region_nr.mos) {
+                    char b[192];
+                    std::snprintf(b, sizeof(b),
+                                  "  %s: Vgs=%.5g Vds=%.5g Id=%.5g A region=%s\n",
+                                  op.ref.c_str(), op.vgs, op.vds, op.id,
+                                  mos_region_name(op.region));
+                    rep += b;
+                    cr.values.push_back({"I(" + op.ref + ")",
+                                         eng::format_si(op.id, 6)});
+                    cr.values.push_back({"region(" + op.ref + ")",
+                                         mos_region_name(op.region)});
+                }
+            }
+            cr.report = rep;
+            cr.text = "Hand DC current mirror";
+            cr.summary = cr.text;
+            cr.latex.clear();
+            cr.latex_report =
+                "\\text{Hand DC equations are shown in the Report tab.}\n";
+            return cr;
         }
     }
     cr.report = rep;
