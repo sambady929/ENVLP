@@ -706,6 +706,22 @@ double tr_source_value(const Component& c, double t, double tstop) {
 
 } // namespace
 
+SourceStep transient_step_info(const Component& c) {
+    SourceStep s;
+    const std::string w = tr_trim(c.value_text);
+    if (!tr_prefix(w, "step")) return s;
+    auto a = tr_args(w);
+    s.is_step = true;
+    s.before = tr_num(a, 0, 0.0);
+    s.after = tr_num(a, 1, 1.0);
+    s.delay = tr_num(a, 2, 0.0);
+    return s;
+}
+
+double transient_source_value(const Component& c, double t, double t_stop) {
+    return tr_source_value(c, t, t_stop);
+}
+
 TransientResult solve_transient_numeric(const Circuit& c,
                                         const MosModel& nmos_model,
                                         const MosModel& pmos_model, double vdd,

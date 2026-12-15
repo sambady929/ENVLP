@@ -78,6 +78,18 @@ struct TransientResult {
     std::vector<TransientPoint> points;
 };
 
+// A STEP source's ideal edge. Used by the transient report to put the left and
+// right limits at the edge into the plotted waveform; the fixed-step solver
+// only has samples on its uniform grid.
+struct SourceStep {
+    bool is_step = false;
+    double delay = 0.0;
+    double before = 0.0;
+    double after = 0.0;
+};
+SourceStep transient_step_info(const Component& c);
+double transient_source_value(const Component& c, double t, double t_stop);
+
 // Fixed-step backward-Euler transient solve. The DC operating point at t=0
 // supplies the capacitor voltages and inductor currents; each time step then
 // performs a Newton solve using the same region-aware MOSFET equations as the

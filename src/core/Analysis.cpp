@@ -3906,6 +3906,44 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
         cr.time.push_back(tr.points.back().t);
         cr.time_values.push_back(value_at(tr.points.back()));
     }
+
+    // A STEP source is an ideal discontinuity, but the fixed-step solver only
+    // stores one sample per grid point. If the requested output is the source
+    // node itself, the first sample after the edge and the last before it get
+    // joined by a line and read as a ramp. Put both limits at the edge into the
+    // plot. Energy-storage nodes keep their continuous numerical waveform.
+    if (!is_current && !is_diff) {
+        struct Edge { double t, before, after; };
+        std::vector<Edge> edges;
+        for (const auto& cc : c.comps) {
+            if (cc.kind != Kind::V) continue;
+            SourceStep ss = transient_step_info(cc);
+            if (!ss.is_step) continue;
+            if (node_a != cc.nodes[0] && node_a != cc.nodes[1]) continue;
+            if (ss.delay < 0.0 || ss.delay > s.t_stop) continue;
+            edges.push_back({ss.delay, ss.before, ss.after});
+        }
+        if (!edges.empty()) {
+            std::vector<std::pair<double, double>> series;
+            series.reserve(cr.time.size() + edges.size() * 2);
+            for (size_t i = 0; i < cr.time.size(); ++i)
+                series.push_back({cr.time[i], cr.time_values[i]});
+            for (const auto& e : edges) {
+                series.push_back({e.t, e.before});
+                series.push_back({e.t, e.after});
+            }
+            std::stable_sort(series.begin(), series.end(),
+                             [](const auto& a, const auto& b) {
+                                 return a.first < b.first;
+                             });
+            cr.time.clear();
+            cr.time_values.clear();
+            for (const auto& p : series) {
+                cr.time.push_back(p.first);
+                cr.time_values.push_back(p.second);
+            }
+        }
+    }
     cr.has_time = true;
     cr.time_label = label;
     cr.text = label + " vs time";
