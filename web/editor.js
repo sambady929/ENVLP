@@ -91,6 +91,7 @@ function docOpen(scx) {
   ED.doc = JSON.parse(callStr('envlp_doc_open', scx || ''));
   ED.selection.clear();
   ED.selWire = -1;
+  if (window.applyDocumentTech) window.applyDocumentTech(ED.doc.tech || null);
   afterChange();
 }
 function docSet(ops) {

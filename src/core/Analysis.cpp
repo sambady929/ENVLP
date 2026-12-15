@@ -1268,6 +1268,45 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         const std::string hand = hd_hand_dc_report(c);
         if (!hand.empty()) {
             cr.report = hand;
+            // The hand equations answer "how does it bias?", but a DC card also
+            // owes the designer the actual operating point. A numeric solve is
+            // cheap for a mirror and gives V(out), the branch currents and the
+            // final regions without the expanded symbolic determinant.
+            MosModel nm, pm;
+            nm.level = 1;
+            nm.vto = s.tech.vthn;
+            nm.kp = s.tech.uncox;
+            pm.level = 1;
+            pm.pmos = true;
+            pm.vto = s.tech.vthp;
+            pm.kp = s.tech.upcox;
+            NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd);
+            if (nr.ok) {
+                cr.report += "\nNumerical operating point:\n";
+                for (const auto& nv : nr.node_v) {
+                    if (nv.first == "0") continue;
+                    cr.report += "  V(" + nv.first + ") = " +
+                                 eng::format_si(nv.second, 6) + " V\n";
+                    cr.values.push_back({"V(" + nv.first + ")",
+                                         eng::format_si(nv.second, 6) + " V"});
+                }
+                for (const auto& op : nr.mos) {
+                    char b[224];
+                    std::snprintf(b, sizeof(b),
+                                  "  %s: Vgs=%.5g Vds=%.5g Id=%.5g A "
+                                  "region=%s\n",
+                                  op.ref.c_str(), op.vgs, op.vds, op.id,
+                                  mos_region_name(op.region));
+                    cr.report += b;
+                    cr.values.push_back({"I(" + op.ref + ")",
+                                         eng::format_si(op.id, 6) + " A"});
+                    cr.values.push_back({"region(" + op.ref + ")",
+                                         mos_region_name(op.region)});
+                }
+            } else {
+                cr.report += "\nNumerical operating point unavailable (" +
+                             nr.error + ").\n";
+            }
             cr.text = "Hand DC current mirror";
             cr.summary = cr.text;
             cr.latex.clear();

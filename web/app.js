@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '127';
+const BUILD = '129';
 
 const $ = (id) => document.getElementById(id);
 
@@ -84,6 +84,22 @@ function applyKind() {
   });
 }
 $('dc_mode').addEventListener('change', applyKind);
+
+// A document carries its own supply/process defaults. Apply them when it is
+// opened so a saved bias example is solved with the values it was drawn for.
+window.applyDocumentTech = (t) => {
+  if (!t) return;
+  const set = (id, v) => { const el = $(id); if (el && v != null) el.value = String(v); };
+  set('vdd', t.vdd);
+  set('vthn', t.vthn);
+  set('vthp', t.vthp);
+  set('uncox', t.uncox);
+  set('upcox', t.upcox);
+  set('dc_mode', t.dc_mode);
+  if ($('assume_sat')) $('assume_sat').checked = !!t.assume_saturation;
+  if ($('include_clm')) $('include_clm').checked = !!t.include_clm;
+  applyKind();
+};
 
 
 let last = null;   // the last analysis result
@@ -1077,8 +1093,9 @@ function openExamplesDialog() {
   host.innerHTML = '<div class="status">loading examples…</div>';
   if (!dlg.open) dlg.showModal();
   // Only the examples supplied in envlp_examples are exposed in this menu.
-  const provided = ['3stage_cs.envlp', 'cherry_hooper_peaking.envlp',
-                    'rc_bandpass.envlp', 'tia_loopgain.envlp'];
+  const provided = ['current_mirror.envlp', '3stage_cs.envlp',
+                    'cherry_hooper_peaking.envlp', 'rc_bandpass.envlp',
+                    'tia_loopgain.envlp'];
   fetch('examples/index.json')
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing index'))))
     .catch(() => provided)

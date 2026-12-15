@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<envlp version="2">
+  <netlist>
+    <tech dc-mode="2" vdd="3.3" vthn="0.5" vthp="0.5" is="1e-16" uncox="0.0002" upcox="0.0001" assume-saturation="true" include-clm="false"/>
+    <request input="" output="V(out)" f0="1000" f-start="1" f-stop="1000000000" sweep="0" points="10" prune="true" parallel="true" approx="true" pole-ref="0" component-threshold="10" pole-zero-threshold="1000" threshold-db="20" pole-zero-threshold-db="60" global="false" normalize="true"/>
+    <components>
+      <component id="VDD1" kind="VDD" value="" size-db="0">
+        <pin name="VDD" net="vdd"/>
+      </component>
+      <component id="RREF" kind="R" value="10k" size-db="0">
+        <pin name="a" net="vdd"/>
+        <pin name="b" net="n1"/>
+      </component>
+      <component id="M1" kind="NMOS" value="" size-db="0">
+        <pin name="D" net="n1"/>
+        <pin name="G" net="n1"/>
+        <pin name="S" net="0"/>
+        <parameter name="W" enabled="true" value="10u" db="0"/>
+        <parameter name="L" enabled="true" value="1u" db="0"/>
+      </component>
+      <component id="M2" kind="NMOS" value="" size-db="0">
+        <pin name="D" net="out"/>
+        <pin name="G" net="n1"/>
+        <pin name="S" net="0"/>
+        <parameter name="W" enabled="true" value="10u" db="0"/>
+        <parameter name="L" enabled="true" value="1u" db="0"/>
+      </component>
+      <component id="RL" kind="R" value="10k" size-db="0">
+        <pin name="a" net="vdd"/>
+        <pin name="b" net="out"/>
+      </component>
+      <component id="G1" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+    </components>
+    <analyses>
+      <analysis kind="DC operating point" input="" output="V(out)" probe="" f-start="1" f-stop="1e+09" sweep="0" points="10" prune="true" parallel="true" enabled="true" approx="true" title="DC operating point" port-p="" port-n="" component-threshold="10" pole-zero-threshold="1000" pole-ref="0"/>
+    </analyses>
+  </netlist>
+  <schematic>
+    <placements>
+      <placement ref="VDD1" x="450" y="80" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="RREF" x="450" y="150" rot="270" flip-h="false" flip-v="false"/>
+      <placement ref="M1" x="450" y="260" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="M2" x="580" y="260" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="RL" x="580" y="150" rot="270" flip-h="false" flip-v="false"/>
+      <placement ref="G1" x="450" y="380" rot="0" flip-h="false" flip-v="false"/>
+    </placements>
+    <wires>
+      <wire net="vdd"><start ref="VDD1" pin="VDD"/><end ref="RREF" pin="a"/></wire>
+      <wire net="vdd"><start ref="VDD1" pin="VDD"/><point x="580" y="80"/><end ref="RL" pin="a"/></wire>
+      <wire net="n1"><start ref="RREF" pin="b"/><end ref="M1" pin="D"/></wire>
+      <wire net="n1"><start ref="M1" pin="G"/><point x="410" y="220"/><end ref="M1" pin="D"/></wire>
+      <wire net="n1"><start ref="M2" pin="G"/><point x="540" y="200"/><point x="410" y="200"/><end ref="M1" pin="G"/></wire>
+      <wire net="out"><start ref="M2" pin="D"/><end ref="RL" pin="b"/></wire>
+      <wire net="0"><start ref="M1" pin="S"/><end ref="G1" pin="GND"/></wire>
+      <wire net="0"><start ref="M2" pin="S"/><point x="580" y="380"/><end ref="G1" pin="GND"/></wire>
+    </wires>
+    <labels>
+      <label net="out" text="out" x="590" y="200" text-x="602" text-y="189" font-size="9" rotation="0"/>
+      <label net="n1" text="n1" x="430" y="200" text-x="438" text-y="189" font-size="9" rotation="0"/>
+    </labels>
+  </schematic>
+</envlp>

@@ -333,6 +333,22 @@ std::string geometry() {
 
     std::ostringstream js;
     js << "{\"ok\":true,\"dirty\":" << (g_doc.dirty ? "true" : "false");
+    // The analysis defaults travel with the document, so opening a saved bias
+    // example uses its supply/process values instead of whatever was left in
+    // the panel from the previous circuit.
+    {
+        const auto& tech = g_doc.tech;
+        js << ",\"tech\":{\"vdd\":" << num(tech.vdd)
+           << ",\"vthn\":" << num(tech.vthn)
+           << ",\"vthp\":" << num(tech.vthp)
+           << ",\"uncox\":" << num(tech.uncox)
+           << ",\"upcox\":" << num(tech.upcox)
+           << ",\"dc_mode\":" << (static_cast<int>(tech.dc_mode) + 1)
+           << ",\"assume_saturation\":"
+           << (tech.assume_saturation ? "true" : "false")
+           << ",\"include_clm\":" << (tech.include_clm ? "true" : "false")
+           << "}";
+    }
     js << ",\"rev\":" << g_doc.undo_depth();
     js << ",\"can_undo\":" << (g_doc.can_undo() ? "true" : "false");
     js << ",\"can_redo\":" << (g_doc.can_redo() ? "true" : "false");
