@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ENVLP — symbolic circuit analyser</title>
-<link rel="stylesheet" href="style.css?v=106">
+<link rel="stylesheet" href="style.css?v=107">
 <script>
   // Must be set *before* the MathJax bundle loads: the bundle augments this
   // object at startup, and assigning it afterwards replaces MathJax's own.
@@ -135,6 +135,7 @@
         <option value="OutputImpedance">Output impedance</option>
         <option value="Noise">Noise</option>
         <option value="Differential">Differential (Adm/Acm/CMRR)</option>
+        <option value="Transient">Transient</option>
       </select>
 
       <!-- Every field below is tagged with the analyses that need it; the
@@ -143,9 +144,9 @@
       <input id="input" value="V1" placeholder="V1 / I1"
              data-kinds="TransferFunction PSRR LoopGain InputImpedance Noise">
 
-      <label for="output" data-kinds="TransferFunction AC PSRR LoopGain ShortCircuitCurrent OutputImpedance Noise">out</label>
+      <label for="output" data-kinds="TransferFunction AC PSRR LoopGain ShortCircuitCurrent OutputImpedance Noise Transient">out</label>
       <input id="output" value="V(out)" placeholder="V(out) / I(R1)"
-             data-kinds="TransferFunction AC PSRR LoopGain ShortCircuitCurrent OutputImpedance Noise">
+             data-kinds="TransferFunction AC PSRR LoopGain ShortCircuitCurrent OutputImpedance Noise Transient">
 
       <!-- the differential analysis measures an output PORT: two nodes -->
       <label for="out_p" data-kinds="Differential">out+</label>
@@ -177,6 +178,13 @@
         <option value="octave">octave</option>
         <option value="linear">linear</option>
       </select>
+
+      <label for="tstep" data-kinds="Transient">time</label>
+      <div class="inline" data-kinds="Transient">
+        <input id="tstep" value="1u" title="time step [s]">
+        <input id="tstop" value="1m" title="stop time [s]">
+        <input id="tstart" value="0" title="save from [s]">
+      </div>
 
       <label class="check" data-kinds="TransferFunction AC DC PSRR LoopGain ShortCircuitCurrent InputImpedance OutputImpedance Noise Differential">
         <input type="checkbox" id="prune" checked> ignore negligible terms
@@ -461,9 +469,9 @@
   </div>
 </dialog>
 
-<script src="envlp.js?v=106"></script>
-<script src="editor.js?v=106"></script>
-<script src="app.js?v=106"></script>
+<script src="envlp.js?v=107"></script>
+<script src="editor.js?v=107"></script>
+<script src="app.js?v=107"></script>
 </body>
 </html>
 

@@ -935,12 +935,17 @@ CardResult dc_numeric_report(const Circuit& c, const AnalysisSpec& s,
     if (!nr.mos.empty()) {
         cr.report += "\nDevice operating points:\n";
         for (const auto& op : nr.mos) {
-            char b[256];
+            const char* mark = op.region == MosRegion::Triode
+                                   ? "  [TRIODE]"
+                                   : op.region == MosRegion::Cutoff
+                                         ? "  [CUTOFF]"
+                                         : "";
+            char b[320];
             std::snprintf(b, sizeof(b),
                           "  %s: Vgs=%.4g Vds=%.4g Vdsat=%.4g Id=%.4g A "
-                          "gm=%.4g S%s\n",
+                          "gm=%.4g S gds=%.4g S region=%s%s\n",
                           op.ref.c_str(), op.vgs, op.vds, op.vov, op.id, op.gm,
-                          op.saturated ? "" : "  [TRIODE]");
+                          op.gds, mos_region_name(op.region), mark);
             cr.report += b;
             char ib[32];
             std::snprintf(ib, sizeof(ib), "%.6g A", op.id);
@@ -1032,6 +1037,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     // -- the region only selects which device relation is reported (the square
     // law, or the triode Id = uCox*(W/L)*(Vdsat*Vds - Vds^2/2)).
     std::map<std::string, bool> region_sat; // ref -> saturated?
+    std::map<std::string, MosRegion> region_of; // ref -> explicit region
     bool have_region = false;
     std::string region_note;
     if (s.tech.dc_mode == DcMode::SquareLaw && !s.tech.assume_saturation) {
@@ -1046,7 +1052,10 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd);
         if (nr.ok) {
             have_region = true;
-            for (const auto& op : nr.mos) region_sat[op.ref] = op.saturated;
+            for (const auto& op : nr.mos) {
+                region_sat[op.ref] = op.saturated;
+                region_of[op.ref] = op.region;
+            }
         } else {
             // Say so rather than silently treating every device as saturated:
             // with the checkbox off the user is asking for the region check,
@@ -1082,6 +1091,8 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
             double vov_n = eval_complex(dc.vov[ref], pt, 0.0).real();
             if (!std::isfinite(vds_n) || !std::isfinite(vov_n)) continue;
             region_sat[ref] = pmos ? (vds_n <= vov_n) : (vds_n >= vov_n);
+            region_of[ref] = region_sat[ref] ? MosRegion::Saturation
+                                             : MosRegion::Triode;
             have_region = true;
         }
         if (have_region)
@@ -1293,27 +1304,38 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
             // back to evaluating the symbolic operating point.
             bool in_triode = false;
             bool have_dev_region = false;
+            MosRegion region = MosRegion::Saturation;
             if (s.tech.dc_mode == DcMode::GmOverId) {
                 auto it = triode1.find(ref);
                 if (it != triode1.end()) {
                     in_triode = it->second;
+                    region = in_triode ? MosRegion::Triode
+                                       : MosRegion::Saturation;
                     have_dev_region = true;
                 }
             }
             if (have_region) {
-                auto it = region_sat.find(ref);
-                if (it != region_sat.end()) {
-                    in_triode = !it->second;
+                auto it = region_of.find(ref);
+                if (it != region_of.end()) {
+                    region = it->second;
+                    in_triode = region == MosRegion::Triode;
                     have_dev_region = true;
                 }
             }
-            const char* triode_note = in_triode ? "   [TRIODE]" : "";
+            const char* region_mark = !have_dev_region
+                                          ? ""
+                                          : region == MosRegion::Triode
+                                                ? "   [TRIODE]"
+                                                : region == MosRegion::Cutoff
+                                                      ? "   [CUTOFF]"
+                                                      : "";
             const bool sq = (s.tech.dc_mode == DcMode::SquareLaw);
             rep += "  " + ref + ": Vgs = " + pretty(dc_value(dc.vgs[ref])) +
                    ", Vds = " + pretty(dc_value(dc.vds[ref])) +
                    (sq ? ", Vov = " : ", Vdsat = ") +
                    pretty(dc_value(dc.vov[ref], false)) +
-                   ", Id = " + pretty(dc_value(dc.id[ref])) + triode_note + "\n";
+                   ", Id = " + pretty(dc_value(dc.id[ref])) + " region=" +
+                   mos_region_name(region) + region_mark + "\n";
             if (s.tech.dc_mode == DcMode::SquareLaw) {
                 if (in_triode)
                     rep += std::string("      relation: Id = uCox*(W/L)*((Vgs - ") +
@@ -3475,6 +3497,161 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
 }
 
 // ---------------------------------------------------------------------------
+// Numeric transient. The DC solve at t=0 sets the initial capacitor voltages
+// and inductor currents; every following step is a backward-Euler Newton solve.
+// The MOSFET equations are the same region-aware equations used by the DC
+// solver, so switching between cutoff, triode and saturation is resolved inside
+// each Newton iteration.
+// ---------------------------------------------------------------------------
+CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
+    CardResult cr;
+    cr.kind = AnalysisKind::Transient;
+    cr.title = "Transient";
+
+    MosModel nm, pm;
+    nm.level = 1;
+    nm.vto = s.tech.vthn;
+    nm.kp = s.tech.uncox;
+    pm.level = 1;
+    pm.pmos = true;
+    pm.vto = s.tech.vthp;
+    pm.kp = s.tech.upcox;
+
+    TransientOptions to;
+    to.t_step = s.t_step;
+    to.t_stop = s.t_stop;
+    to.t_start = s.t_start;
+    TransientResult tr = solve_transient_numeric(c, nm, pm, s.tech.vdd, to);
+    if (!tr.ok) throw std::runtime_error(tr.error);
+    if (tr.points.empty())
+        throw std::runtime_error("transient: no output points");
+
+    auto trim = [](std::string x) {
+        while (!x.empty() && std::isspace((unsigned char)x.front()))
+            x.erase(x.begin());
+        while (!x.empty() && std::isspace((unsigned char)x.back())) x.pop_back();
+        return x;
+    };
+    auto node_voltage = [](const TransientPoint& p, const std::string& node) {
+        if (node.empty() || node == "0" || node == "GND") return 0.0;
+        auto it = p.node_v.find(node);
+        return it == p.node_v.end() ? 0.0 : it->second;
+    };
+    auto strip_v = [&](std::string t, std::string& node) {
+        t = trim(t);
+        if (t.size() > 3 && (t[0] == 'V' || t[0] == 'v') && t[1] == '(' &&
+            t.back() == ')') {
+            node = trim(t.substr(2, t.size() - 3));
+            return true;
+        }
+        return false;
+    };
+    std::string out = trim(s.output);
+    std::string node_a, node_b, branch;
+    bool is_current = false;
+    bool is_diff = false;
+    if (out.rfind("I(", 0) == 0 || out.rfind("i(", 0) == 0) {
+        if (out.size() > 3 && out.back() == ')') {
+            branch = trim(out.substr(2, out.size() - 3));
+            is_current = true;
+        }
+    } else if (out.rfind("V(", 0) == 0 || out.rfind("v(", 0) == 0) {
+        // V(a)-V(b) is the only two-node form the transient card needs.
+        const size_t dash = out.find(")-V(");
+        if (dash != std::string::npos) {
+            node_a = trim(out.substr(2, dash - 2));
+            node_b = trim(out.substr(dash + 4,
+                                     out.size() - (dash + 4) - 1));
+            is_diff = true;
+        } else {
+            strip_v(out, node_a);
+        }
+    } else {
+        node_a = out;
+    }
+    if (node_a.empty() && !is_current)
+        throw std::runtime_error("transient: choose an output such as V(out)");
+    const std::string label = is_current ? "I(" + branch + ")"
+                             : is_diff  ? "V(" + node_a + ")-V(" + node_b + ")"
+                                        : "V(" + node_a + ")";
+
+    auto value_at = [&](const TransientPoint& p) -> double {
+        if (is_current) {
+            auto it = p.branch_i.find(branch);
+            return it == p.branch_i.end() ? 0.0 : it->second;
+        }
+        double v = node_voltage(p, node_a);
+        if (is_diff) v -= node_voltage(p, node_b);
+        return v;
+    };
+
+    // Keep the serialized waveform bounded while still preserving the shape.
+    const size_t max_points = 5000;
+    const size_t stride =
+        std::max<size_t>(1, (tr.points.size() + max_points - 1) / max_points);
+    for (size_t i = 0; i < tr.points.size(); i += stride) {
+        cr.time.push_back(tr.points[i].t);
+        cr.time_values.push_back(value_at(tr.points[i]));
+    }
+    if (cr.time.empty() || cr.time.back() != tr.points.back().t) {
+        cr.time.push_back(tr.points.back().t);
+        cr.time_values.push_back(value_at(tr.points.back()));
+    }
+    cr.has_time = true;
+    cr.time_label = label;
+    cr.text = label + " vs time";
+
+    const TransientPoint& last = tr.points.back();
+    char b[256];
+    std::snprintf(b, sizeof(b),
+                  "Transient analysis -- backward Euler\n"
+                  "t_step = %.6g s, t_stop = %.6g s, points = %zu\n",
+                  s.t_step, s.t_stop, tr.points.size());
+    cr.report = b;
+    cr.report += "----------------------------------------\n";
+    std::snprintf(b, sizeof(b), "final %s = %.9g\n", label.c_str(),
+                  value_at(last));
+    cr.report += b;
+    cr.values.push_back({label, eng::format_si(value_at(last), 8)});
+    if (!last.mos_region.empty()) {
+        cr.report += "\nDevice regions at the final time:\n";
+        for (const auto& kv : last.mos_region) {
+            cr.report += "  " + kv.first + ": " +
+                         std::string(mos_region_name(kv.second)) + "\n";
+            cr.values.push_back({"region(" + kv.first + ")",
+                                 mos_region_name(kv.second)});
+        }
+        // Region transitions make a switching transient readable without
+        // scanning the raw samples.
+        std::map<std::string, MosRegion> prev;
+        std::vector<std::string> changes;
+        for (const auto& p : tr.points) {
+            for (const auto& kv : p.mos_region) {
+                auto it = prev.find(kv.first);
+                if (it == prev.end() || it->second != kv.second) {
+                    char c[128];
+                    std::snprintf(c, sizeof(c), "  %s: %s -> %s at t = %.6g s",
+                                  kv.first.c_str(),
+                                  it == prev.end() ? "start"
+                                                   : mos_region_name(it->second),
+                                  mos_region_name(kv.second), p.t);
+                    changes.push_back(c);
+                    prev[kv.first] = kv.second;
+                }
+            }
+        }
+        if (!changes.empty()) {
+            cr.report += "\nRegion transitions:\n";
+            for (const auto& c : changes) cr.report += c + "\n";
+        }
+    }
+    cr.summary = label + " transient, " + std::to_string(tr.points.size()) +
+                 " points";
+    cr.latex_report = "\\mathrm{" + label + "}\\ \\mathrm{vs}\\ t\n";
+    return cr;
+}
+
+// ---------------------------------------------------------------------------
 // dispatch
 // ---------------------------------------------------------------------------
 CardResult run_analysis(const Circuit& c, const AnalysisSpec& spec) {
@@ -3490,6 +3667,7 @@ CardResult run_analysis(const Circuit& c, const AnalysisSpec& spec) {
         case AnalysisKind::InputImpedance: return analyze_zin(c, spec);
         case AnalysisKind::OutputImpedance: return analyze_zout(c, spec);
         case AnalysisKind::Noise: return analyze_noise(c, spec);
+        case AnalysisKind::Transient: return analyze_transient(c, spec);
     }
     throw std::runtime_error("unknown analysis kind");
 }

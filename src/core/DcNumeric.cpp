@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 
 namespace syms {
@@ -42,17 +44,20 @@ bool solve_linear(std::vector<std::vector<double>>& A, std::vector<double>& b,
     return true;
 }
 
+} // namespace
+
+const char* mos_region_name(MosRegion r) {
+    switch (r) {
+        case MosRegion::Cutoff: return "cutoff";
+        case MosRegion::Triode: return "triode";
+        case MosRegion::Saturation: return "saturation";
+    }
+    return "unknown";
+}
+
 // One MOSFET's drain current and its derivatives at a bias. Signed by
 // polarity: for a PMOS everything is evaluated in magnitudes and the returned
 // current is negated (drain current flows out of the source).
-struct MosEval {
-    double id = 0.0;   // signed D->S current
-    double gm = 0.0;   // dId/dVgs (signed)
-    double gds = 0.0;  // dId/dVds (signed)
-    bool saturated = true;
-    double vov = 0.0;  // signed overdrive
-};
-
 MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) {
     MosEval e;
     const double sgn = m.pmos ? -1.0 : 1.0;
@@ -70,6 +75,7 @@ MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) 
     if (Vov <= 0.0) {
         e.id = e.gm = e.gds = 0.0;
         e.saturated = false;
+        e.region = MosRegion::Cutoff;
         return e;
     }
     const double k = m.kp * W / L;
@@ -81,17 +87,23 @@ MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) 
         // Simplified level 3: mobility degradation + DIBL + lambda.
         double Vth_eff = Vth - m.eta * Vds;         // DIBL pulls Vth down
         double Vov3 = Vgs - Vth_eff;
-        if (Vov3 <= 0.0) { e.saturated = false; return e; }
+        if (Vov3 <= 0.0) {
+            e.saturated = false;
+            e.region = MosRegion::Cutoff;
+            return e;
+        }
         double denom = 1.0 + m.theta * Vov3;
         double vdsat = Vov3 / denom;
         if (Vds >= vdsat) {
             e.saturated = true;
+            e.region = MosRegion::Saturation;
             double id0 = 0.5 * k * Vov3 * Vov3 / denom;
             e.id = id0 * lam;
             e.gm = k * Vov3 / (denom * denom) * lam;
             e.gds = id0 * m.lambda;
         } else {
             e.saturated = false;
+            e.region = MosRegion::Triode;
             // Gradual channel: a smooth quadratic between 0 and vdsat.
             double f = Vds / vdsat;
             e.id = 0.5 * k * Vov3 * Vov3 / denom * (2.0 * f - f * f) * lam;
@@ -103,11 +115,13 @@ MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) 
         double vdsat = Vov;
         if (Vds >= vdsat) {
             e.saturated = true;
+            e.region = MosRegion::Saturation;
             e.id = 0.5 * k * Vov * Vov * lam;
             e.gm = k * Vov * lam;
             e.gds = 0.5 * k * Vov * Vov * m.lambda;
         } else {
             e.saturated = false;
+            e.region = MosRegion::Triode;
             e.id = k * (Vov - 0.5 * Vds) * Vds * lam;
             e.gm = k * Vds * lam;
             e.gds = k * (Vov - Vds) * lam +
@@ -121,8 +135,6 @@ MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) 
     // the current itself is negated.
     return e;
 }
-
-} // namespace
 
 NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
                                  const MosModel& pmos_model, double vdd) {
@@ -463,6 +475,10 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
     x = best;
 
     for (size_t i = 0; i < nodes.size(); ++i) out.node_v[nodes[i]] = x[i];
+    for (int k = 0; k < nb; ++k) {
+        if (!branches[k].ref.empty())
+            out.branch_i[branches[k].ref] = x[nodes.size() + k];
+    }
     // Operating points.
     int mi = 0;
     for (const auto& cc : c.comps) {
@@ -481,9 +497,404 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
         op.gm = std::fabs(e.gm);
         op.gds = std::fabs(e.gds);
         op.saturated = e.saturated;
-        op.in_triode = !e.saturated && std::fabs(e.id) > 0.0;
+        op.region = e.region;
+        op.in_triode = e.region == MosRegion::Triode;
         out.mos.push_back(op);
         ++mi;
+    }
+    out.ok = true;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Transient: fixed-step backward Euler with the same region-aware MOSFET
+// evaluation as the DC solve. A capacitor is a conductance C/h plus a history
+// current; an inductor is a branch with series resistance L/h plus a history
+// voltage. The source value is read from value_text when it carries a
+// waveform, otherwise from the source's DC value.
+// ---------------------------------------------------------------------------
+namespace {
+
+std::string tr_trim(const std::string& s) {
+    size_t b = 0, e = s.size();
+    while (b < e && std::isspace((unsigned char)s[b])) ++b;
+    while (e > b && std::isspace((unsigned char)s[e - 1])) --e;
+    return s.substr(b, e - b);
+}
+
+std::string tr_lower(std::string s) {
+    for (auto& c : s) c = char(std::tolower((unsigned char)c));
+    return s;
+}
+
+bool tr_prefix(const std::string& s, const std::string& p) {
+    return s.size() >= p.size() && tr_lower(s.substr(0, p.size())) ==
+                                      tr_lower(p);
+}
+
+std::vector<std::string> tr_args(const std::string& text) {
+    size_t b = text.find('(');
+    size_t e = text.rfind(')');
+    std::string body = (b == std::string::npos)
+                           ? text
+                           : text.substr(b + 1, e == std::string::npos
+                                                    ? std::string::npos
+                                                    : e - b - 1);
+    for (auto& c : body)
+        if (c == ',') c = ' ';
+    std::vector<std::string> out;
+    std::istringstream in(body);
+    std::string a;
+    while (in >> a) out.push_back(a);
+    return out;
+}
+
+double tr_num(const std::vector<std::string>& a, size_t i, double fallback) {
+    if (i >= a.size()) return fallback;
+    double v = fallback;
+    return eng::parse_value(a[i], v) ? v : fallback;
+}
+
+double tr_source_value(const Component& c, double t, double tstop) {
+    const std::string w = tr_trim(c.value_text);
+    const std::string lw = tr_lower(w);
+    if (w.empty()) {
+        double v = 0.0;
+        eng::parse_value(c.dc_text, v);
+        return v;
+    }
+    if (tr_prefix(lw, "pulse")) {
+        auto a = tr_args(w);
+        const double v1 = tr_num(a, 0, 0.0), v2 = tr_num(a, 1, 0.0);
+        const double td = tr_num(a, 2, 0.0), tr = tr_num(a, 3, 0.0);
+        const double tf = tr_num(a, 4, 0.0), pw = tr_num(a, 5, 0.0);
+        double per = tr_num(a, 6, 0.0);
+        if (per <= 0.0) per = std::max(tstop, 1e-12);
+        if (t < td) return v1;
+        double ph = std::fmod(t - td, per);
+        if (ph < tr && tr > 0.0) return v1 + (v2 - v1) * ph / tr;
+        ph -= tr;
+        if (ph < pw) return v2;
+        ph -= pw;
+        if (ph < tf && tf > 0.0) return v2 + (v1 - v2) * ph / tf;
+        return v1;
+    }
+    if (tr_prefix(lw, "sin")) {
+        auto a = tr_args(w);
+        const double vo = tr_num(a, 0, 0.0), va = tr_num(a, 1, 0.0);
+        const double f = tr_num(a, 2, 0.0), td = tr_num(a, 3, 0.0);
+        const double theta = tr_num(a, 4, 0.0);
+        if (t < td) return vo;
+        const double tau = t - td;
+        return vo + va * std::sin(2.0 * M_PI * f * tau) *
+                        std::exp(-theta * tau);
+    }
+    if (tr_prefix(lw, "pwl")) {
+        auto a = tr_args(w);
+        if (a.size() < 2) return 0.0;
+        double t0 = tr_num(a, 0, 0.0), v0 = tr_num(a, 1, 0.0);
+        if (t <= t0) return v0;
+        for (size_t i = 2; i + 1 < a.size(); i += 2) {
+            const double t1 = tr_num(a, i, t0), v1 = tr_num(a, i + 1, v0);
+            if (t <= t1) {
+                if (t1 <= t0) return v1;
+                return v0 + (v1 - v0) * (t - t0) / (t1 - t0);
+            }
+            t0 = t1;
+            v0 = v1;
+        }
+        return v0;
+    }
+    if (tr_prefix(lw, "dc")) {
+        auto a = tr_args(w);
+        return tr_num(a, 0, 0.0);
+    }
+    if (tr_prefix(lw, "ac")) return 0.0;
+    double v = 0.0;
+    return eng::parse_value(w, v) ? v : 0.0;
+}
+
+} // namespace
+
+TransientResult solve_transient_numeric(const Circuit& c,
+                                        const MosModel& nmos_model,
+                                        const MosModel& pmos_model, double vdd,
+                                        const TransientOptions& options) {
+    TransientResult out;
+    const double h = options.t_step;
+    if (!(h > 0.0) || !(options.t_stop > 0.0)) {
+        out.error = "transient: tstep and tstop must be positive";
+        return out;
+    }
+    const long steps = long(std::ceil(options.t_stop / h - 1e-12));
+    if (steps <= 0 || steps > 200000) {
+        out.error = "transient: too many time steps";
+        return out;
+    }
+
+    std::vector<std::string> nodes;
+    std::set<std::string> seen;
+    auto add_node = [&](const std::string& raw) {
+        std::string nd = (raw == "GND") ? "0" : raw;
+        if (nd == "0") return;
+        if (seen.insert(nd).second) nodes.push_back(nd);
+    };
+    for (const auto& cc : c.comps)
+        for (const auto& n : cc.nodes) add_node(n);
+    std::map<std::string, int> nidx;
+    for (size_t i = 0; i < nodes.size(); ++i) nidx[nodes[i]] = int(i);
+    auto N = [&](const std::string& raw) -> int {
+        std::string nd = (raw == "GND") ? "0" : raw;
+        if (nd == "0") return -1;
+        auto it = nidx.find(nd);
+        return it == nidx.end() ? -1 : it->second;
+    };
+
+    struct TBranch {
+        std::string ref;
+        int a = -1, b = -1;
+        bool inductor = false;
+        double inductance = 0.0;
+        double iprev = 0.0;
+    };
+    std::vector<TBranch> branches;
+    bool seen_vdd = false;
+    for (const auto& cc : c.comps) {
+        if (cc.kind == Kind::V) {
+            branches.push_back({cc.ref, N(cc.nodes[0]), N(cc.nodes[1]), false,
+                                0.0, 0.0});
+        } else if (cc.kind == Kind::VDD) {
+            if (seen_vdd) continue;
+            seen_vdd = true;
+            branches.push_back({cc.ref, N(cc.nodes[0]), -1, false, 0.0, 0.0});
+        } else if (cc.kind == Kind::L) {
+            branches.push_back({cc.ref, N(cc.nodes[0]), N(cc.nodes[1]), true,
+                                cc.estimate(), 0.0});
+        }
+    }
+    const int nb = int(branches.size());
+    const int nvars = int(nodes.size()) + nb;
+
+    struct TCap {
+        int a = -1, b = -1;
+        double capacitance = 0.0;
+        double vprev = 0.0;
+    };
+    std::vector<TCap> caps;
+    for (const auto& cc : c.comps) {
+        if (cc.kind == Kind::C) {
+            const double cv = cc.estimate();
+            if (cv > 0.0) caps.push_back({N(cc.nodes[0]), N(cc.nodes[1]), cv, 0.0});
+        } else if (cc.kind == Kind::NMOS || cc.kind == Kind::PMOS) {
+            const int D = N(cc.nodes[0]), G = N(cc.nodes[1]), S = N(cc.nodes[2]);
+            auto add_cap = [&](const std::string& name, int x, int y) {
+                if (!cc.param_enabled(name)) return;
+                const double cv = cc.param_estimate(name);
+                if (cv > 0.0) caps.push_back({x, y, cv, 0.0});
+            };
+            add_cap("Cgs", G, S);
+            add_cap("Cgd", G, D);
+            add_cap("Cds", D, S);
+            add_cap("Cdb", D, S);
+        }
+    }
+
+    // The DC operating point at t=0 gives the initial capacitor voltages and
+    // inductor currents. Source waveforms are sampled at t=0 for that solve.
+    Circuit c0 = c;
+    for (auto& cc : c0.comps) {
+        if (cc.kind == Kind::V || cc.kind == Kind::I)
+            cc.dc_text = eng::format_eng(tr_source_value(cc, 0.0,
+                                                         options.t_stop), 12);
+    }
+    NumericDcResult dc = solve_dc_numeric(c0, nmos_model, pmos_model, vdd);
+    if (!dc.ok) {
+        out.error = "transient initial DC: " + dc.error;
+        return out;
+    }
+
+    std::vector<double> x(nvars, 0.0);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        auto it = dc.node_v.find(nodes[i]);
+        if (it != dc.node_v.end()) x[i] = it->second;
+    }
+    for (int k = 0; k < nb; ++k) {
+        auto it = dc.branch_i.find(branches[k].ref);
+        if (it != dc.branch_i.end()) {
+            x[nodes.size() + k] = it->second;
+            branches[k].iprev = it->second;
+        }
+    }
+    auto node_v = [&](int ni, const std::vector<double>& xx) {
+        return ni >= 0 ? xx[ni] : 0.0;
+    };
+    for (auto& cap : caps)
+        cap.vprev = node_v(cap.a, x) - node_v(cap.b, x);
+
+    auto make_point = [&](double t, const std::vector<double>& xx) {
+        TransientPoint p;
+        p.t = t;
+        for (size_t i = 0; i < nodes.size(); ++i) p.node_v[nodes[i]] = xx[i];
+        for (int k = 0; k < nb; ++k)
+            p.branch_i[branches[k].ref] = xx[nodes.size() + k];
+        for (const auto& cc : c.comps) {
+            if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS) continue;
+            const MosModel& mm = (cc.kind == Kind::NMOS) ? nmos_model
+                                                         : pmos_model;
+            const int D = N(cc.nodes[0]), G = N(cc.nodes[1]),
+                      S = N(cc.nodes[2]);
+            const double vgs = node_v(G, xx) - node_v(S, xx);
+            const double vds = node_v(D, xx) - node_v(S, xx);
+            MosEval e = eval_mos(mm, cc.param_estimate("W"),
+                                 cc.param_estimate("L"), vgs, vds);
+            p.mos_region[cc.ref] = e.region;
+        }
+        return p;
+    };
+    if (options.t_start <= 0.0) out.points.push_back(make_point(0.0, x));
+
+    const double kVTol = 1e-6;
+    const double kRelTol = 1e-4;
+    const double kResTol = 1e-9;
+
+    for (long step = 1; step <= steps; ++step) {
+        const double t = std::min(options.t_stop, double(step) * h);
+        std::vector<double> xx = x;
+        bool converged = false;
+        double fscale = 0.0;
+        for (int iter = 0; iter < 80; ++iter) {
+            std::vector<std::vector<double>> J(nvars,
+                                               std::vector<double>(nvars, 0.0));
+            std::vector<double> F(nvars, 0.0);
+            auto stamp_pair = [&](int a, int b, double gg) {
+                if (a >= 0) J[a][a] += gg;
+                if (b >= 0) J[b][b] += gg;
+                if (a >= 0 && b >= 0) { J[a][b] -= gg; J[b][a] -= gg; }
+            };
+            auto add_pair_current = [&](int a, int b, double cur) {
+                if (a >= 0) F[a] += cur;
+                if (b >= 0) F[b] -= cur;
+            };
+            // A tiny node-to-ground leak, as in the DC solve: it keeps a node
+            // reached only through the off drain of a MOSFET well posed.
+            for (size_t i = 0; i < nodes.size(); ++i) {
+                J[i][i] += 1e-12;
+                F[i] += xx[i] * 1e-12;
+            }
+            for (const auto& cc : c.comps) {
+                if (cc.kind != Kind::R) continue;
+                const double r = cc.estimate();
+                if (!(r > 0.0)) continue;
+                const int a = N(cc.nodes[0]), b = N(cc.nodes[1]);
+                const double gg = 1.0 / r;
+                stamp_pair(a, b, gg);
+                add_pair_current(a, b, (node_v(a, xx) - node_v(b, xx)) * gg);
+            }
+            for (const auto& cap : caps) {
+                const double gg = cap.capacitance / h;
+                stamp_pair(cap.a, cap.b, gg);
+                add_pair_current(cap.a, cap.b,
+                                 (node_v(cap.a, xx) - node_v(cap.b, xx)) * gg -
+                                     gg * cap.vprev);
+            }
+            for (const auto& cc : c.comps) {
+                if (cc.kind != Kind::I) continue;
+                const double val = tr_source_value(cc, t, options.t_stop);
+                const int a = N(cc.nodes[0]), b = N(cc.nodes[1]);
+                if (a >= 0) F[a] += val;
+                if (b >= 0) F[b] -= val;
+            }
+            for (int k = 0; k < nb; ++k) {
+                const TBranch& br = branches[k];
+                const int row = int(nodes.size()) + k;
+                if (br.a >= 0) { J[br.a][row] += 1.0; F[br.a] += xx[row]; }
+                if (br.b >= 0) { J[br.b][row] -= 1.0; F[br.b] -= xx[row]; }
+                const double vl = node_v(br.a, xx) - node_v(br.b, xx);
+                if (!br.inductor) {
+                    const Component* src = c.find(br.ref);
+                    const double val =
+                        (src && src->kind == Kind::VDD)
+                            ? vdd
+                            : (src ? tr_source_value(*src, t, options.t_stop)
+                                   : 0.0);
+                    if (br.a >= 0) J[row][br.a] += 1.0;
+                    if (br.b >= 0) J[row][br.b] -= 1.0;
+                    F[row] += vl - val;
+                } else {
+                    const double req = br.inductance / h;
+                    if (br.a >= 0) J[row][br.a] += 1.0;
+                    if (br.b >= 0) J[row][br.b] -= 1.0;
+                    J[row][row] -= req;
+                    F[row] += vl - req * xx[row] + req * br.iprev;
+                }
+            }
+            for (const auto& cc : c.comps) {
+                if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS) continue;
+                const MosModel& mm = (cc.kind == Kind::NMOS) ? nmos_model
+                                                             : pmos_model;
+                const int D = N(cc.nodes[0]), G = N(cc.nodes[1]),
+                          S = N(cc.nodes[2]);
+                const double vgs = node_v(G, xx) - node_v(S, xx);
+                const double vds = node_v(D, xx) - node_v(S, xx);
+                MosEval e = eval_mos(mm, cc.param_estimate("W"),
+                                     cc.param_estimate("L"), vgs, vds);
+                auto stamp_vccs = [&](int op, int on, int cp, int cn,
+                                      double gg) {
+                    if (op >= 0) {
+                        if (cp >= 0) J[op][cp] += gg;
+                        if (cn >= 0) J[op][cn] -= gg;
+                    }
+                    if (on >= 0) {
+                        if (cp >= 0) J[on][cp] -= gg;
+                        if (cn >= 0) J[on][cn] += gg;
+                    }
+                };
+                stamp_vccs(D, S, G, S, e.gm);
+                stamp_pair(D, S, e.gds);
+                if (D >= 0) F[D] += e.id;
+                if (S >= 0) F[S] -= e.id;
+            }
+            double fmax = 0.0;
+            for (double f : F) fmax = std::max(fmax, std::fabs(f));
+            if (iter == 0) fscale = fmax;
+            std::vector<double> rhs(nvars, 0.0);
+            for (int i = 0; i < nvars; ++i) rhs[i] = -F[i];
+            std::vector<double> dx;
+            if (nvars == 0) {
+                converged = true;
+                break;
+            }
+            if (!solve_linear(J, rhs, dx)) break;
+            double vstep = 0.0;
+            for (size_t i = 0; i < nodes.size(); ++i)
+                vstep = std::max(vstep, std::fabs(dx[i]));
+            if (vstep > 1.0) {
+                const double s = 1.0 / vstep;
+                for (double& d : dx) d *= s;
+            }
+            for (int i = 0; i < nvars; ++i) xx[i] += dx[i];
+            bool vok = true;
+            for (size_t i = 0; i < nodes.size(); ++i)
+                if (std::fabs(dx[i]) > kVTol + kRelTol * std::fabs(xx[i]))
+                    vok = false;
+            if (vok && fmax < kResTol + kRelTol * fscale) {
+                converged = true;
+                break;
+            }
+        }
+        if (!converged) {
+            char b[96];
+            std::snprintf(b, sizeof(b), "transient: Newton did not converge at t=%.6g s", t);
+            out.error = b;
+            return out;
+        }
+        x = xx;
+        for (auto& cap : caps)
+            cap.vprev = node_v(cap.a, x) - node_v(cap.b, x);
+        for (int k = 0; k < nb; ++k)
+            if (branches[k].inductor)
+                branches[k].iprev = x[nodes.size() + k];
+        if (t >= options.t_start) out.points.push_back(make_point(t, x));
     }
     out.ok = true;
     return out;

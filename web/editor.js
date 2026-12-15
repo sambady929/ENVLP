@@ -2508,6 +2508,16 @@ function renderProps() {
         docSet([{ op: 'value', ref: ref, field: 'dc', text: t }]), unit));
       row('AC', siField(c.ac || '', (t) =>
         docSet([{ op: 'value', ref: ref, field: 'ac', text: t }]), unit));
+      const wave = document.createElement('input');
+      wave.type = 'text';
+      wave.value = c.value || '';
+      wave.placeholder = 'PULSE(0 1 0 1n 1n 10u 20u)';
+      wave.title = 'Transient waveform: PULSE(...), SIN(...), PWL(...), ' +
+        'DC value, or a plain number';
+      wave.addEventListener('change', () =>
+        docSet([{ op: 'value', ref: ref, field: 'value',
+                  text: wave.value }]));
+      row('Transient', wave);
     } else if (c.has_value) {
       // Only the kinds whose single value is meaningful get this row: a
       // nullor, transistor, diode, transformer or coupling marker does not.

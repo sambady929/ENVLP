@@ -8,6 +8,24 @@
 
 namespace syms {
 
+enum class MosRegion { Cutoff, Triode, Saturation };
+const char* mos_region_name(MosRegion r);
+
+// One MOSFET evaluated at a bias. The same equations feed the DC solve and
+// the transient Newton iteration; `region` is the region that produced the
+// current/derivatives at this iterate.
+struct MosEval {
+    double id = 0.0;   // signed D->S current
+    double gm = 0.0;   // dId/dVgs (signed)
+    double gds = 0.0;  // dId/dVds (signed)
+    bool saturated = true;
+    double vov = 0.0;  // signed overdrive
+    MosRegion region = MosRegion::Cutoff;
+};
+
+MosEval eval_mos(const MosModel& m, double w, double l, double vgs,
+                 double vds);
+
 // One MOSFET's numeric operating point from the DC solve.
 struct MosOpPoint {
     std::string ref;
@@ -15,10 +33,14 @@ struct MosOpPoint {
     double gm = 0.0, gds = 0.0;   // small-signal transconductance / output cond.
     bool saturated = false;
     bool in_triode = false;
+    MosRegion region = MosRegion::Cutoff;
 };
 
 struct NumericDcResult {
     std::map<std::string, double> node_v;   // node -> volts
+    // Voltage-source and inductor branch currents, ref -> amps. These are the
+    // initial state for a transient run.
+    std::map<std::string, double> branch_i;
     std::vector<MosOpPoint> mos;            // one per MOSFET, circuit order
     bool ok = false;
     std::string error;                      // set when !ok
@@ -31,5 +53,34 @@ struct NumericDcResult {
 // Throws nothing -- errors are reported in the result.
 NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
                                  const MosModel& pmos_model, double vdd = 5.0);
+
+struct TransientOptions {
+    double t_step = 1e-6;
+    double t_stop = 1e-3;
+    double t_start = 0.0;
+};
+
+struct TransientPoint {
+    double t = 0.0;
+    std::map<std::string, double> node_v;
+    std::map<std::string, double> branch_i;
+    std::map<std::string, MosRegion> mos_region;
+};
+
+struct TransientResult {
+    bool ok = false;
+    std::string error;
+    std::vector<TransientPoint> points;
+};
+
+// Fixed-step backward-Euler transient solve. The DC operating point at t=0
+// supplies the capacitor voltages and inductor currents; each time step then
+// performs a Newton solve using the same region-aware MOSFET equations as the
+// DC solver. Source waveforms are read from an independent source's value_text
+// and may be PULSE(...), SIN(...), PWL(...), DC <value>, or a plain number.
+TransientResult solve_transient_numeric(const Circuit& c,
+                                        const MosModel& nmos_model,
+                                        const MosModel& pmos_model, double vdd,
+                                        const TransientOptions& options);
 
 } // namespace syms

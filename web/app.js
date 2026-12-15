@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '106';
+const BUILD = '107';
 
 const $ = (id) => document.getElementById(id);
 
@@ -40,6 +40,9 @@ function options() {
     f1: parseFloat($('f1').value) || 1e9,
     points: parseInt($('points').value, 10) || 10,
     sweep: $('sweep_type').value,
+    t_step: pyNum($('tstep').value) || 1e-6,
+    t_stop: pyNum($('tstop').value) || 1e-3,
+    t_start: pyNum($('tstart').value) || 0,
     dc_mode: parseInt($('dc_mode').value, 10) || 1,
     vdd: parseFloat($('vdd').value) || 5,
     vthn: parseFloat($('vthn').value) || 0.6,
@@ -159,9 +162,28 @@ function render(res) {
 function currentSeries() {
   if (!last) return null;
   const p = last.plot || {};
+  if (p.type === 'time') {
+    return { time: true, t: p.t || [], y: p.y || [], label: p.label || '' };
+  }
   const f = p.f || [], mag = p.mag || [], ph = p.phase || [];
   const n = Math.min(f.length, mag.length, ph.length);
   return { f: f.slice(0, n), mag: mag.slice(0, n), ph: ph.slice(0, n) };
+}
+
+function figureForTime(s) {
+  return {
+    traces: [{
+      x: s.t, y: s.y, mode: 'lines', type: 'scatter',
+      name: s.label, line: { color: '#2f6fed', width: 2 },
+    }],
+    layout: {
+      title: { text: s.label + ' vs time' },
+      showlegend: false,
+      xaxis: { title: { text: 'time [s]' } },
+      yaxis: { title: { text: s.label } },
+      margin: { l: 70, r: 20, t: 40, b: 45 },
+    },
+  };
 }
 
 function nicholsWrapPhase(ph) {
@@ -348,17 +370,18 @@ let plotQueue = Promise.resolve();
 function drawPlot() {
   const s = currentSeries();
   const el = $('plot');
-  if (!s || !s.f.length) {
+  const empty = !s || (s.time ? !s.t.length : !s.f.length);
+  if (empty) {
     plotQueue = plotQueue.then(() => {
       // Purge the graph state too: a later analysis must start from a clean
       // node rather than react to a graph whose DOM is gone.
       if (window.Plotly) { try { Plotly.purge(el); } catch (e) { /* not a graph */ } }
-      el.innerHTML = '<p class="status">this analysis has no frequency response to plot</p>';
+      el.innerHTML = '<p class="status">this analysis has no waveform to plot</p>';
     }).catch(() => { /* the next analysis still gets a chance */ });
     return;
   }
 
-  const fig = figureFor($('plot-mode').value, s);
+  const fig = s.time ? figureForTime(s) : figureFor($('plot-mode').value, s);
   plotQueue = plotQueue.then(() => {
     // react() updates the graph in place and needs its existing DOM. Only a
     // fresh plot may clear the container; clearing it before react() is what
@@ -519,6 +542,14 @@ function pythonNicholsHelpers() {
 
 function pythonSource() {
   const series = currentSeries();
+  if (series && series.time) {
+    return '# Transient waveform from ENVLP\n' +
+      'import plotly.graph_objects as go\n' +
+      't = ' + JSON.stringify(series.t) + '\n' +
+      'y = ' + JSON.stringify(series.y) + '\n' +
+      'go.Figure(go.Scatter(x=t, y=y, mode="lines", name=' +
+      JSON.stringify(series.label) + ')).show()\n';
+  }
   const mode = $('plot-mode').value;
   const title = (last && last.title) || 'ENVLP';
   const expr = pythonExpression();
@@ -649,7 +680,7 @@ function pythonSource() {
 
 function htmlSource() {
   const s = currentSeries();
-  const fig = figureFor($('plot-mode').value, s);
+  const fig = s && s.time ? figureForTime(s) : figureFor($('plot-mode').value, s);
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' +
     (last ? last.title : 'ENVLP') + '</title>' +
     '<script src="https://cdn.plot.ly/plotly-basic-2.35.2.min.js"><\/script>' +

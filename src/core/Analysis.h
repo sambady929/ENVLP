@@ -29,6 +29,7 @@ enum class AnalysisKind {
     OutputImpedance,  // Zout seen at the output node
     Noise,            // input/output referred noise
     Differential,     // Adm / Acm / CMRR from a differential input port
+    Transient,        // time-domain waveform (numeric)
 };
 
 struct AnalysisSpec {
@@ -73,6 +74,11 @@ struct AnalysisSpec {
 
     // DC model selection for MOSFETs.
     enum class MosDc { SquareLaw, GmOverId } mos_dc = MosDc::SquareLaw;
+
+    // Numeric transient controls.
+    double t_step = 1e-6;
+    double t_stop = 1e-3;
+    double t_start = 0.0;
 };
 
 struct CardResult {
@@ -86,6 +92,11 @@ struct CardResult {
     // only meaningful for transfer-like analyses
     bool has_transfer = false;
     AnalysisResult transfer;
+    // Numeric transient waveform (one saved expression).
+    bool has_time = false;
+    std::string time_label;
+    std::vector<double> time;
+    std::vector<double> time_values;
     std::vector<std::pair<std::string, std::string>> values; // name -> expr
     // Small-signal parameter overrides extracted from a numeric DC operating
     // point (Mode 3 with the override checkbox): ref -> {param -> value}. A
@@ -108,5 +119,6 @@ CardResult analyze_short_circuit(const Circuit& c, const AnalysisSpec& spec);
 CardResult analyze_zin(const Circuit& c, const AnalysisSpec& spec);
 CardResult analyze_zout(const Circuit& c, const AnalysisSpec& spec);
 CardResult analyze_noise(const Circuit& c, const AnalysisSpec& spec);
+CardResult analyze_transient(const Circuit& c, const AnalysisSpec& spec);
 
 } // namespace syms

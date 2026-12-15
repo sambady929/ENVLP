@@ -170,6 +170,7 @@ syms::AnalysisKind kind_from(const std::string& s) {
     if (s == "OutputImpedance") return K::OutputImpedance;
     if (s == "Noise") return K::Noise;
     if (s == "Differential") return K::Differential;
+    if (s == "Transient") return K::Transient;
     return K::TransferFunction;
 }
 
@@ -220,6 +221,9 @@ const char* envlp_run(const char* scx_text, const char* options_json) {
     sp.tech.assume_saturation = get_b(o, "assume_saturation", true);
     sp.tech.include_clm = get_b(o, "include_clm", false);
     sp.prune = get_b(o, "prune", true);
+    sp.t_step = get_n(o, "t_step", 1e-6);
+    sp.t_stop = get_n(o, "t_stop", 1e-3);
+    sp.t_start = get_n(o, "t_start", 0.0);
     // Numeric factoring when the exact factoring fails ("approx roots").
     sp.approx_factor = get_b(o, "approx_factor", true);
     sp.component_threshold_ratio = get_n(o, "comp_ratio", 10.0);
@@ -277,8 +281,14 @@ const char* envlp_run(const char* scx_text, const char* options_json) {
            << "]";
     }
     js << "]";
-    js << ",\"plot\":{\"f\":" << jarr(pf) << ",\"mag\":" << jarr(pmag)
-       << ",\"phase\":" << jarr(pph) << "}";
+    if (cr.has_time) {
+        js << ",\"plot\":{\"type\":\"time\",\"t\":" << jarr(cr.time)
+           << ",\"y\":" << jarr(cr.time_values) << ",\"label\":"
+           << jstr(cr.time_label) << "}";
+    } else {
+        js << ",\"plot\":{\"f\":" << jarr(pf) << ",\"mag\":" << jarr(pmag)
+           << ",\"phase\":" << jarr(pph) << "}";
+    }
     js << "}";
     out = js.str();
 

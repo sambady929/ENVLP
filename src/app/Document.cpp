@@ -3428,6 +3428,9 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
             // while a transient waveform becomes an AC stimulus with zero DC.
             std::string val = attr(s, "value");
             if (val.empty()) val = attr(s, "value2");
+            // Keep the original waveform text for transient analysis; the
+            // DC/AC fields below are the small-signal view of the same source.
+            c.value_text = val;
             const std::string low = asc_lower(asc_trim(val));
             auto number_after = [&](const std::string& body, size_t at,
                                     std::string& out) {
