@@ -1246,8 +1246,8 @@ std::string hd_hand_dc_report(const Circuit& c) {
         o << "  Rout ~= gm(" << m.out_cas->ref << ")*ro("
           << m.out_cas->ref << ")*ro(" << m.out->ref << ")\n";
     }
-    o << "\nThese are the hand equations; the numerical check follows when the\n"
-         "region check is enabled.\n";
+    o << "\nAssumptions: all devices are in saturation. These are the\n"
+         "back-of-the-envelope design equations.\n";
     return o.str();
 }
 
@@ -1260,6 +1260,22 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
 
     // ---- Modes 1 and 2: symbolic operating point ----
     cr.title = "DC operating point (large-signal)";
+
+    // A recognised current mirror has a short hand derivation. Return it before
+    // the symbolic MNA solve: the exact determinant is both unreadable and, for
+    // a four-device cascode, can take far too long in the browser.
+    {
+        const std::string hand = hd_hand_dc_report(c);
+        if (!hand.empty()) {
+            cr.report = hand;
+            cr.text = "Hand DC current mirror";
+            cr.summary = cr.text;
+            cr.latex.clear();
+            cr.latex_report =
+                "\\text{Hand DC equations are shown in the Report tab.}\n";
+            return cr;
+        }
+    }
 
     // Mode 2: unless "assume all in saturation" is set, a numerical pre-solve
     // decides each device's operating region. The output itself stays SYMBOLIC
@@ -1606,37 +1622,6 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                           op.ref.c_str(), op.vgs, op.vds, op.id,
                           mos_region_name(op.region));
             rep += b;
-        }
-    }
-    {
-        const std::string hand = hd_hand_dc_report(c);
-        if (!hand.empty()) {
-            // For a recognised mirror the rail-inward hand derivation is the
-            // useful answer; do not bury it under the expanded determinant.
-            rep = hand;
-            cr.values.clear();
-            if (have_region_nr && !region_nr.mos.empty()) {
-                rep += "\nNumerical check:\n";
-                for (const auto& op : region_nr.mos) {
-                    char b[192];
-                    std::snprintf(b, sizeof(b),
-                                  "  %s: Vgs=%.5g Vds=%.5g Id=%.5g A region=%s\n",
-                                  op.ref.c_str(), op.vgs, op.vds, op.id,
-                                  mos_region_name(op.region));
-                    rep += b;
-                    cr.values.push_back({"I(" + op.ref + ")",
-                                         eng::format_si(op.id, 6)});
-                    cr.values.push_back({"region(" + op.ref + ")",
-                                         mos_region_name(op.region)});
-                }
-            }
-            cr.report = rep;
-            cr.text = "Hand DC current mirror";
-            cr.summary = cr.text;
-            cr.latex.clear();
-            cr.latex_report =
-                "\\text{Hand DC equations are shown in the Report tab.}\n";
-            return cr;
         }
     }
     cr.report = rep;

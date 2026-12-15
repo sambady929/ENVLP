@@ -34,8 +34,9 @@ uploaded to the site being embedded into.
   differential / common-mode gain (Adm, Acm, CMRR).
 - **DC / transient device regions**: the numeric DC solve uses subthreshold,
   triode and saturation equations per MOSFET and reports each device's region.
-  Recognised current mirrors and cascode mirrors get a rail-inward hand-analysis
-  section first (`IREF`, `VGS`, mirror ratio, output branch, headroom).
+  Recognised NMOS current mirrors and cascode mirrors get a rail-inward
+  hand-analysis section first (`IREF`, `VGS`, mirror ratio, output branch,
+  headroom), without the expanded symbolic determinant.
   Transient analysis locks those regions from the DC operating point and keeps
   the nonlinear region equation for the whole run (the back-of-envelope model);
   it does not switch regions mid-transient. Source waveforms use a selected
