@@ -213,6 +213,7 @@ kbd {
 }
 .dcbox[open] > summary { margin-bottom: 6px; }
 .dcbox .grid { grid-template-columns: max-content 1fr; }
+.dock > #dcbox { margin-top: auto; }
 
 input, select, textarea, button { font: inherit; color: inherit; }
 input, select {

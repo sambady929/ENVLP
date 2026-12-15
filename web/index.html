@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ENVLP — symbolic circuit analyser</title>
-<link rel="stylesheet" href="style.css?v=110">
+<link rel="stylesheet" href="style.css?v=111">
 <script>
   // Must be set *before* the MathJax bundle loads: the bundle augments this
   // object at startup, and assigning it afterwards replaces MathJax's own.
@@ -213,9 +213,12 @@
     <button id="run" class="primary">Run analysis</button>
     <div id="status" class="status"></div>
 
+    <div class="ttl">Properties</div>
+    <div id="props" class="props"></div>
+
     <!-- Device characteristics used by both the operating-point report and
-         every transient run. The regions are solved from these values before
-         the transient starts. -->
+         every transient run. This is the last block in the dock, so it stays
+         at the bottom of the tab. -->
     <details id="dcbox" class="dcbox" open>
       <summary>DC operating point</summary>
       <div class="grid">
@@ -253,9 +256,6 @@
       <div class="status">Regions are solved from these square-law
         characteristics and initialize the transient analysis.</div>
     </details>
-
-    <div class="ttl">Properties</div>
-    <div id="props" class="props"></div>
   </aside>
 </main>
 
@@ -471,9 +471,9 @@
   </div>
 </dialog>
 
-<script src="envlp.js?v=110"></script>
-<script src="editor.js?v=110"></script>
-<script src="app.js?v=110"></script>
+<script src="envlp.js?v=111"></script>
+<script src="editor.js?v=111"></script>
+<script src="app.js?v=111"></script>
 </body>
 </html>
 
