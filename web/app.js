@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '113';
+const BUILD = '114';
 
 const $ = (id) => document.getElementById(id);
 
@@ -884,11 +884,90 @@ createEnvLp({ locateFile: (p) => (p.endsWith('.wasm') ? p + '?v=' + BUILD : p) }
     setStatus('could not start the solver: ' + (e && e.message ? e.message : e), true);
   });
 
+const ANALYSIS_DEMOS = [
+  {
+    name: 'RC step — transient',
+    run: () => {
+      fetch('examples/rc_lowpass.envlp')
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error('missing example'))))
+        .then((txt) => {
+          docOpen(txt);
+          docSet([
+            { op: 'value', ref: 'V1', field: 'value', text: 'STEP(0 1 0)' },
+            { op: 'value', ref: 'C1', field: 'value', text: '1u' },
+          ]);
+          $('kind').value = 'Transient';
+          $('output').value = 'V(out)';
+          $('tstep').value = '10u';
+          $('tstop').value = '5m';
+          applyKind();
+          setTimeout(frameAll, 30);
+          run();
+        })
+        .catch((e) => setStatus(String((e && e.message) || e), true));
+    },
+  },
+  {
+    name: 'Subthreshold MOSFET — DC',
+    run: () => {
+      const xml = `<envlp version="2"><netlist><components>
+<component id="VDD1" kind="V" value="" size-db="0"><pin name="+" net="vdd"/><pin name="-" net="0"/><source dc="1.8" ac="0"/></component>
+<component id="VG" kind="V" value="" size-db="0"><pin name="+" net="g"/><pin name="-" net="0"/><source dc="0.39" ac="0"/></component>
+<component id="M1" kind="NMOS" value="" size-db="0"><pin name="D" net="d"/><pin name="G" net="g"/><pin name="S" net="0"/><parameter name="W" enabled="true" value="1u" db="0"/><parameter name="L" enabled="true" value="1u" db="0"/></component>
+<component id="RD" kind="R" value="1meg" size-db="0"><pin name="a" net="vdd"/><pin name="b" net="d"/></component>
+<component id="G1" kind="GND" value="" size-db="0"><pin name="GND" net="0"/></component>
+</components></netlist><schematic>
+<placements>
+<placement ref="VDD1" x="400" y="100" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="VG" x="400" y="250" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="RD" x="500" y="150" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="M1" x="500" y="250" rot="0" flip-h="false" flip-v="false"/>
+<placement ref="G1" x="400" y="360" rot="0" flip-h="false" flip-v="false"/>
+</placements><wires>
+<wire><start ref="VDD1" pin="+"/><end ref="RD" pin="a"/></wire>
+<wire><start ref="RD" pin="b"/><end ref="M1" pin="D"/></wire>
+<wire><start ref="VG" pin="+"/><end ref="M1" pin="G"/></wire>
+<wire><start ref="VG" pin="-"/><end ref="G1" pin="GND"/></wire>
+<wire><start ref="M1" pin="S"/><end ref="G1" pin="GND"/></wire>
+</wires><labels/></schematic></envlp>`;
+      docOpen(xml);
+      $('kind').value = 'DC';
+      $('output').value = 'V(d)';
+      $('vdd').value = '1.8';
+      $('vthn').value = '0.5';
+      $('vthp').value = '0.5';
+      $('uncox').value = '200e-6';
+      $('upcox').value = '100e-6';
+      $('assume_sat').checked = false;
+      $('dc_mode').value = '2';
+      applyKind();
+      setTimeout(frameAll, 30);
+      run();
+    },
+  },
+];
+
+function buildAnalysisDemos() {
+  const host = $('analysis-demos');
+  if (!host || host.childElementCount) return;
+  for (const demo of ANALYSIS_DEMOS) {
+    const b = document.createElement('button');
+    b.className = 'citem';
+    b.textContent = demo.name;
+    b.addEventListener('click', () => {
+      $('examples').close();
+      demo.run();
+    });
+    host.appendChild(b);
+  }
+}
+
 // Load the shipping examples from the generated index. The page is static, so
 // the list is data, not a hard-coded menu.
 function openExamplesDialog() {
   const dlg = $('examples');
-  const host = dlg.querySelector('.elist');
+  buildAnalysisDemos();
+  const host = $('example-list');
   host.innerHTML = '<div class="status">loading examples…</div>';
   if (!dlg.open) dlg.showModal();
   // Only the examples supplied in envlp_examples are exposed in this menu.
