@@ -7,9 +7,14 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '131';
+const BUILD = '134';
 
 const $ = (id) => document.getElementById(id);
+let MODEL_LIB_TEXT = '';
+fetch('examples/models.lib')
+  .then((r) => (r.ok ? r.text() : Promise.reject()))
+  .then((t) => { MODEL_LIB_TEXT = t; })
+  .catch(() => { MODEL_LIB_TEXT = ''; });
 
 function setStatus(msg, err) {
   const s = $('status');
@@ -50,6 +55,10 @@ function options() {
     prune: $('prune').checked,
     approx_factor: $('approx_factor').checked,
     assume_saturation: $('assume_sat').checked,
+    use_lib: $('use_lib').checked,
+    lib_text: $('use_lib').checked ? MODEL_LIB_TEXT : '',
+    nmos_model: 'nmos_1p8',
+    pmos_model: 'pmos_1p8',
     // The low-entropy thresholds
     comp_ratio: parseFloat($('comp_ratio').value) || 10,
     pz_ratio: parseFloat($('pz_ratio').value) || 1000,

@@ -35,6 +35,10 @@ struct MosModel {
 // continuation lines starting with '+'. Unknown parameters are ignored.
 std::vector<MosModel> parse_spice_models(const std::string& path,
                                          std::string& err);
+// Same parser, for a model library already held in memory (the browser fetches
+// models.lib; there is no filesystem in the wasm build).
+std::vector<MosModel> parse_spice_models_text(const std::string& text,
+                                              std::string& err);
 
 // Pick the model named `name` from `models` (case-insensitive); returns nullptr
 // when absent.

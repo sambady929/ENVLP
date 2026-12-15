@@ -35,15 +35,11 @@ bool spice_number(const std::string& tok, double& out) {
 
 } // namespace
 
-std::vector<MosModel> parse_spice_models(const std::string& path,
-                                         std::string& err) {
+std::vector<MosModel> parse_spice_models_text(const std::string& text,
+                                              std::string& err) {
     err.clear();
     std::vector<MosModel> out;
-    std::ifstream f(path);
-    if (!f) {
-        err = "cannot open model file: " + path;
-        return out;
-    }
+    std::istringstream f(text);
     // Join continuation lines ('+') into logical cards.
     std::vector<std::string> cards;
     std::string line;
@@ -104,8 +100,20 @@ std::vector<MosModel> parse_spice_models(const std::string& path,
         }
         out.push_back(m);
     }
-    if (out.empty()) err = "no .model NMOS/PMOS cards found in " + path;
+    if (out.empty()) err = "no .model NMOS/PMOS cards found in model library";
     return out;
+}
+
+std::vector<MosModel> parse_spice_models(const std::string& path,
+                                         std::string& err) {
+    std::ifstream f(path);
+    if (!f) {
+        err = "cannot open model file: " + path;
+        return {};
+    }
+    std::ostringstream text;
+    text << f.rdbuf();
+    return parse_spice_models_text(text.str(), err);
 }
 
 const MosModel* find_model(const std::vector<MosModel>& models,

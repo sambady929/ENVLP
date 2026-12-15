@@ -962,6 +962,62 @@ CardResult dc_numeric_report(const Circuit& c, const AnalysisSpec& s,
     return cr;
 }
 
+// The one-line device equations a designer writes before touching the MNA
+// system. The selected DC model decides whether they read in gm/Id or square-law
+// terms; the solved operating point still follows below.
+struct SimpleEqs {
+    std::string text, latex;
+};
+
+SimpleEqs dc_simple_device_equations(const Circuit& c,
+                                     const AnalysisSpec& s) {
+    SimpleEqs out;
+    const bool square = s.tech.dc_mode == DcMode::SquareLaw;
+    bool any = false;
+    std::ostringstream t, l;
+    t << "Simple design equations ("
+      << (square ? "square law" : "gm/Id") << "):\n";
+    l << "\\text{Simple design equations ("
+      << (square ? "square law" : "gm/Id") << ")}\n";
+    for (const auto& cc : c.comps) {
+        if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS) continue;
+        any = true;
+        const bool n = cc.kind == Kind::NMOS;
+        const std::string th = n ? "Vthn" : "Vthp";
+        const std::string uc = n ? "unCox" : "upCox";
+        const std::string r = cc.ref;
+        if (square) {
+            t << "  " << r << ": ID = 1/2*" << uc << "*(W/L)_" << r
+              << "*(VGS_" << r << " - " << th << ")^2\n";
+            t << "      VGS_" << r << " = " << th << " + sqrt(2*ID_"
+              << r << "/(" << uc << "*(W/L)_" << r << "))\n";
+            l << "ID_{\\mathrm{" << r << "}}=\\frac{1}{2}\\mu_"
+              << (n ? "n" : "p") << " C_{ox}\\left(\\frac{W}{L}\\right)_{"
+              << "\\mathrm{" << r << "}}\\left(V_{GS,\\mathrm{" << r
+              << "}}-" << th << "\\right)^2\n";
+            l << "V_{GS,\\mathrm{" << r << "}}=" << th
+              << "+\\sqrt{\\frac{2ID_{\\mathrm{" << r << "}}}{\\mu_"
+              << (n ? "n" : "p") << " C_{ox}\\left(\\frac{W}{L}\\right)_{"
+              << "\\mathrm{" << r << "}}}}\n";
+        } else {
+            t << "  " << r << ": ID = gm_" << r << "/2*(VGS_" << r
+              << " - " << th << ")\n";
+            t << "      VGS_" << r << " = " << th << " + 2*ID_" << r
+              << "/gm_" << r << "\n";
+            l << "ID_{\\mathrm{" << r << "}}=\\frac{g_{m,\\mathrm{" << r
+              << "}}}{2}\\left(V_{GS,\\mathrm{" << r << "}}-" << th
+              << "\\right)\n";
+            l << "V_{GS,\\mathrm{" << r << "}}=" << th
+              << "+\\frac{2ID_{\\mathrm{" << r << "}}}{g_{m,\\mathrm{"
+              << r << "}}}\n";
+        }
+    }
+    if (!any) return {};
+    out.text = t.str();
+    out.latex = l.str();
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // DC Modes 1 & 2: symbolic operating point. Every source is stamped with its DC
 // value. Mode 1 (gm/Id): each MOSFET's Id is an unknown and Vgs = 2*Id/gm + Vth.
@@ -1685,6 +1741,8 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     }
     rep += "pruning threshold = " + std::to_string(int(s.threshold_db)) + " dB\n";
     if (!region_note.empty()) rep += region_note;
+    SimpleEqs simple = dc_simple_device_equations(c, s);
+    if (!simple.text.empty()) rep += "\n" + simple.text;
     rep += "----------------------------------------\n";
     for (const auto& kv : cr.values)
         rep += "  " + kv.first + " = " + kv.second + "\n";
@@ -1767,7 +1825,8 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     cr.text = cr.summary;
     {
         std::ostringstream lr;
-        lr << "DC operating point (large-signal):\n";
+        lr << simple.latex;
+        lr << "\\text{DC operating point (large-signal)}\n";
         for (size_t i = 0; i < latex_vals.size(); ++i)
             lr << "\\mathrm{" << latex_names[i] << "} = "
                << to_latex(latex_vals[i]) << "\n";
@@ -3912,6 +3971,82 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
 // region equation stays nonlinear, but a device is not allowed to switch from
 // saturation to triode/subthreshold mid-run.
 // ---------------------------------------------------------------------------
+// Symbolic operating-point limits for a stepped transient: solve the same DC
+// equations at t=0+ and at t=infinity. This keeps the transient report in the
+// same design language as the DC card instead of ending at a bare number.
+struct TransientOperatingPoint {
+    std::string text, latex;
+};
+
+TransientOperatingPoint transient_symbolic_operating_point(
+    const Circuit& c, const AnalysisSpec& s, const std::string& node) {
+    TransientOperatingPoint out;
+    if (node.empty() || node == "0" || node == "GND") return out;
+
+    struct StepSrc {
+        std::string ref;
+        double before = 0.0;
+        double after = 0.0;
+        double delay = 0.0;
+    };
+    std::vector<StepSrc> steps;
+    for (const auto& cc : c.comps) {
+        if (cc.kind != Kind::V && cc.kind != Kind::I) continue;
+        SourceStep ss = transient_step_info(cc);
+        if (!ss.is_step) continue;
+        steps.push_back({cc.ref, ss.before, ss.after, ss.delay});
+    }
+    if (steps.empty()) return out;
+
+    Circuit initial = c, final = c;
+    for (const auto& st : steps) {
+        const double at_inf = (st.delay <= s.t_stop) ? st.after : st.before;
+        for (auto& cc : initial.comps)
+            if (cc.ref == st.ref)
+                cc.dc_text = eng::format_eng(st.before, 8);
+        for (auto& cc : final.comps)
+            if (cc.ref == st.ref)
+                cc.dc_text = eng::format_eng(at_inf, 8);
+    }
+
+    auto expr_for = [&](Circuit& cc, bool initial_value,
+                        std::string& err) -> GiNaC::ex {
+        try {
+            DcSolution dc = solve_dc(cc, s.tech);
+            auto it = dc.node_v.find(node);
+            if (it == dc.node_v.end()) {
+                err = "no operating-point expression for V(" + node + ")";
+                return 0;
+            }
+            // The initial value is a number (the pre-step bias); the final
+            // value keeps its design symbols. Both are easier to read than a
+            // substituted expression full of component values.
+            return initial_value ? dc.params.eval_real(it->second) : it->second;
+        } catch (const std::exception& e) {
+            err = e.what();
+            return 0;
+        }
+    };
+
+    std::string e0, e1;
+    GiNaC::ex x0 = expr_for(initial, true, e0);
+    GiNaC::ex x1 = expr_for(final, false, e1);
+    if (!e0.empty() || !e1.empty()) {
+        out.text = "Symbolic transient operating point unavailable: " + e0 +
+                   (e0.empty() ? "" : " / ") + e1 + "\n";
+        return out;
+    }
+    const std::string p0 = pretty(x0), p1 = pretty(x1);
+    if (p0.size() > 320 || p1.size() > 320) return out;
+    out.text = "Symbolic transient operating point:\n";
+    out.text += "  V(" + node + ")(0+) = " + p0 + "\n";
+    out.text += "  V(" + node + ")(inf) = " + p1 + "\n";
+    out.latex = "\\text{Symbolic transient operating point}\n";
+    out.latex += "V_{\\mathrm{" + node + "}}(0^+)=" + to_latex(x0) + "\n";
+    out.latex += "V_{\\mathrm{" + node + "}}(\\infty)=" + to_latex(x1) + "\n";
+    return out;
+}
+
 CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
     CardResult cr;
     cr.kind = AnalysisKind::Transient;
@@ -4201,31 +4336,96 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
         cr.text = eq_text;
         cr.latex = eq_latex;
     }
+    TransientOperatingPoint tsym =
+        transient_symbolic_operating_point(c, s, is_current || is_diff ? ""
+                                                                         : node_a);
+    if (!tsym.text.empty()) {
+        cr.report += "\n" + tsym.text;
+        cr.latex_report += tsym.latex;
+    }
     cr.summary = label + " transient, " + std::to_string(tr.points.size()) +
                  " points";
-    cr.latex_report = "\\mathrm{" + label + "}\\ \\mathrm{vs}\\ t\n";
+    cr.latex_report = "\\mathrm{" + label + "}\\ \\mathrm{vs}\\ t\n" +
+                      cr.latex_report;
     return cr;
 }
 
 // ---------------------------------------------------------------------------
 // dispatch
 // ---------------------------------------------------------------------------
+
+// In square-law mode the large-signal bias determines gm. The small-signal
+// model otherwise uses the component's gm estimate, which is a different
+// number (and for a freshly placed device is just the 1 mS default). For a
+// device whose gm was not explicitly set, seed the small-signal model from the
+// numeric DC operating point. Explicit gm values are left alone: they are a
+// deliberate small-signal override.
+Circuit apply_dc_bias_to_small_signal(const Circuit& cin,
+                                      const AnalysisSpec& spec,
+                                      std::string& note) {
+    note.clear();
+    Circuit c = cin;
+    if (spec.tech.dc_mode != DcMode::SquareLaw) return c;
+
+    MosModel nm, pm;
+    nm.level = 1;
+    nm.vto = spec.tech.vthn;
+    nm.kp = spec.tech.uncox;
+    pm.level = 1;
+    pm.pmos = true;
+    pm.vto = spec.tech.vthp;
+    pm.kp = spec.tech.upcox;
+    NumericDcResult nr = solve_dc_numeric(cin, nm, pm, spec.tech.vdd);
+    if (!nr.ok) return c;
+
+    for (const auto& op : nr.mos) {
+        for (auto& cc : c.comps) {
+            if (cc.ref != op.ref) continue;
+            if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS) continue;
+            if (cc.param_text.find("gm") != cc.param_text.end()) continue;
+            if (!cc.param_enabled("gm")) continue;
+            const double gm = std::fabs(op.gm);
+            if (!(gm > 0.0) || !std::isfinite(gm)) continue;
+            cc.param_text["gm"] = eng::format_eng(gm, 6);
+            cc.param_on["gm"] = true;
+            note += "  gm(" + cc.ref + ") = " + eng::format_si(gm, 6) +
+                    " S (from DC)\n";
+            break;
+        }
+    }
+    return c;
+}
+
 CardResult run_analysis(const Circuit& c, const AnalysisSpec& spec) {
     switch (spec.kind) {
-        case AnalysisKind::TransferFunction: return analyze_tf(c, spec);
-        case AnalysisKind::AC: return analyze_ac(c, spec);
         case AnalysisKind::DC: return analyze_dc(c, spec);
-        case AnalysisKind::PSRR: return analyze_psrr(c, spec);
-        case AnalysisKind::Differential: return analyze_differential(c, spec);
-        case AnalysisKind::LoopGain: return analyze_loop_gain(c, spec);
-        case AnalysisKind::ShortCircuitCurrent:
-            return analyze_short_circuit(c, spec);
-        case AnalysisKind::InputImpedance: return analyze_zin(c, spec);
-        case AnalysisKind::OutputImpedance: return analyze_zout(c, spec);
-        case AnalysisKind::Noise: return analyze_noise(c, spec);
         case AnalysisKind::Transient: return analyze_transient(c, spec);
+        default: break;
     }
-    throw std::runtime_error("unknown analysis kind");
+
+    std::string bias_note;
+    Circuit biased = apply_dc_bias_to_small_signal(c, spec, bias_note);
+    CardResult cr;
+    switch (spec.kind) {
+        case AnalysisKind::TransferFunction: cr = analyze_tf(biased, spec); break;
+        case AnalysisKind::AC: cr = analyze_ac(biased, spec); break;
+        case AnalysisKind::PSRR: cr = analyze_psrr(biased, spec); break;
+        case AnalysisKind::Differential:
+            cr = analyze_differential(biased, spec);
+            break;
+        case AnalysisKind::LoopGain: cr = analyze_loop_gain(biased, spec); break;
+        case AnalysisKind::ShortCircuitCurrent:
+            cr = analyze_short_circuit(biased, spec);
+            break;
+        case AnalysisKind::InputImpedance: cr = analyze_zin(biased, spec); break;
+        case AnalysisKind::OutputImpedance: cr = analyze_zout(biased, spec); break;
+        case AnalysisKind::Noise: cr = analyze_noise(biased, spec); break;
+        default: throw std::runtime_error("unknown analysis kind");
+    }
+    if (!bias_note.empty())
+        cr.report = "Small-signal parameters from the DC operating point:\n" +
+                    bias_note + "\n" + cr.report;
+    return cr;
 }
 
 } // namespace syms

@@ -8,6 +8,7 @@
 #include "app/Document.h"
 #include "core/Analysis.h"
 #include "core/Engine.h"
+#include "core/SpiceModel.h"
 
 #include <cctype>
 #include <cmath>
@@ -220,6 +221,27 @@ const char* envlp_run(const char* scx_text, const char* options_json) {
                                                     : syms::DcMode::GmOverId;
     sp.tech.assume_saturation = get_b(o, "assume_saturation", true);
     sp.tech.include_clm = get_b(o, "include_clm", false);
+    // Optional bundled SPICE model library. The browser has no filesystem, so
+    // the page sends the already-fetched .lib text; the same parser is used as
+    // the native model-file path.
+    if (get_b(o, "use_lib", false)) {
+        std::string lib_text = get_s(o, "lib_text", "");
+        if (!lib_text.empty()) {
+            std::string merr;
+            auto models = syms::parse_spice_models_text(lib_text, merr);
+            if (!merr.empty()) return fail(merr);
+            const syms::MosModel* nm = syms::find_model(
+                models, get_s(o, "nmos_model", "nmos_1p8"));
+            const syms::MosModel* pm = syms::find_model(
+                models, get_s(o, "pmos_model", "pmos_1p8"));
+            if (!nm || !pm) return fail("model library has no matching NMOS/PMOS model");
+            sp.tech.vthn = nm->vto;
+            sp.tech.uncox = nm->kp;
+            sp.tech.vthp = std::fabs(pm->vto);
+            sp.tech.upcox = pm->kp;
+            sp.tech.include_clm = (nm->lambda != 0.0 || pm->lambda != 0.0);
+        }
+    }
     sp.prune = get_b(o, "prune", true);
     sp.t_step = get_n(o, "t_step", 1e-6);
     sp.t_stop = get_n(o, "t_stop", 1e-3);

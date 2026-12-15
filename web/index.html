@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ENVLP — symbolic circuit analyser</title>
-<link rel="stylesheet" href="style.css?v=131">
+<link rel="stylesheet" href="style.css?v=134">
 <script>
   // Must be set *before* the MathJax bundle loads: the bundle augments this
   // object at startup, and assigning it afterwards replaces MathJax's own.
@@ -248,6 +248,10 @@
         <label class="check" data-mode="square">
           <input type="checkbox" id="assume_sat"> assume all in saturation</label>
 
+        <label class="check">
+          <input type="checkbox" id="use_lib"> use bundled models.lib
+          (nmos_1p8 / pmos_1p8)</label>
+
         <label class="check" data-mode="gmoverid">
           <input type="checkbox" id="include_clm"> include channel-length modulation</label>
       </div>
@@ -472,9 +476,9 @@
   </div>
 </dialog>
 
-<script src="envlp.js?v=131"></script>
-<script src="editor.js?v=131"></script>
-<script src="app.js?v=131"></script>
+<script src="envlp.js?v=134"></script>
+<script src="editor.js?v=134"></script>
+<script src="app.js?v=134"></script>
 </body>
 </html>
 
