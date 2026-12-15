@@ -582,6 +582,12 @@ double tr_source_value(const Component& c, double t, double tstop) {
         eng::parse_value(c.dc_text, v);
         return v;
     }
+    if (tr_prefix(lw, "step")) {
+        auto a = tr_args(w);
+        const double v0 = tr_num(a, 0, 0.0), v1 = tr_num(a, 1, 1.0);
+        const double td = tr_num(a, 2, 0.0);
+        return t <= td ? v0 : v1;
+    }
     if (tr_prefix(lw, "pulse")) {
         auto a = tr_args(w);
         const double v1 = tr_num(a, 0, 0.0), v2 = tr_num(a, 1, 0.0);

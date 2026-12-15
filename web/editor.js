@@ -2116,11 +2116,13 @@ const isSource = (kind) => kind === 'V' || kind === 'I';
 // `value_text`, but the user edits it as a type plus ordinary parameter fields
 // (never as a SPICE directive).
 const WAVE_DEFAULTS = {
+  STEP: ['0', '1', '0'],
   PULSE: ['0', '1', '0', '1n', '1n', '10u', '20u'],
   SIN: ['0', '1', '1k', '0', '0'],
   PWL: ['0', '0', '1u', '1'],
 };
 const WAVE_LABELS = {
+  STEP: ['Initial', 'Final', 'Delay'],
   PULSE: ['V1', 'V2', 'Delay', 'Rise', 'Fall', 'Width', 'Period'],
   SIN: ['Offset', 'Amplitude', 'Freq', 'Delay', 'Theta'],
 };
@@ -2132,7 +2134,8 @@ function parseSourceWave(text) {
     let type = m[1].toUpperCase();
     if (type === 'SINE') type = 'SIN';
     const args = m[2].split(/[\s,]+/).filter(Boolean);
-    if (type === 'PULSE' || type === 'SIN' || type === 'PWL')
+    if (type === 'STEP' || type === 'PULSE' || type === 'SIN' ||
+        type === 'PWL')
       return { type: type, args: args };
     return { type: 'CUSTOM', args: args, raw: raw };
   }
@@ -2545,6 +2548,7 @@ function renderProps() {
       const waveType = document.createElement('select');
       waveType.innerHTML =
         '<option value="DC">Constant / DC</option>' +
+        '<option value="STEP">Step</option>' +
         '<option value="PULSE">Pulse</option>' +
         '<option value="SIN">Sine</option>' +
         '<option value="PWL">Piecewise linear</option>' +
@@ -2566,7 +2570,8 @@ function renderProps() {
         note.className = 'status';
         note.textContent = 'This imported waveform is kept as-is.';
         host.appendChild(note);
-      } else if (parsed.type === 'PULSE' || parsed.type === 'SIN') {
+      } else if (parsed.type === 'STEP' || parsed.type === 'PULSE' ||
+                 parsed.type === 'SIN') {
         const labels = WAVE_LABELS[parsed.type];
         const args = (WAVE_DEFAULTS[parsed.type] || []).slice();
         for (let i = 0; i < labels.length; ++i)

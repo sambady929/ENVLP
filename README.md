@@ -36,8 +36,9 @@ uploaded to the site being embedded into.
   triode and saturation equations per MOSFET and reports each device's region.
   Transient analysis is a numeric backward-Euler solve that re-evaluates the
   region inside every Newton iteration, so switching between regions is
-  captured over time. Source waveforms use `PULSE(...)`, `SIN(...)`, `PWL(...)`,
-  `DC value`, or a plain number.
+  captured over time. Source waveforms use a selected type (DC, step, pulse,
+  sine or piecewise-linear points); `PULSE(...)`, `SIN(...)`, `PWL(...)`,
+  `STEP(...)`, `DC value` and plain numbers are the internal forms.
 - **Input impedance** is the input source's own response (the EET view): a
   current source gives the voltage across it, a voltage source the current
   through it, so only a source — not an output — is needed.

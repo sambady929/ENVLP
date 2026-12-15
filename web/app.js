@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '111';
+const BUILD = '112';
 
 const $ = (id) => document.getElementById(id);
 
@@ -87,37 +87,6 @@ $('dc_mode').addEventListener('change', applyKind);
 
 
 let last = null;   // the last analysis result
-
-function calculateDcOperatingPoint() {
-  const scx = docSerialize();
-  const out = $('dc-result');
-  if (!out) return;
-  if (!scx.trim()) {
-    out.textContent = 'nothing to analyse';
-    return;
-  }
-  const o = options();
-  o.kind = 'DC';
-  o.output = $('output').value.trim() || 'V(out)';
-  // Regions need the square-law device characteristics and the numeric
-  // region check; the symbolic model selector only affects the DC *report*.
-  o.dc_mode = 2;
-  o.assume_saturation = false;
-  out.textContent = 'calculating…';
-  try {
-    const res = JSON.parse(callStr2('envlp_run', scx, JSON.stringify(o)));
-    if (!res.ok) {
-      out.textContent = res.error || 'DC operating point failed';
-      setStatus(res.error || 'DC operating point failed', true);
-      return;
-    }
-    out.textContent = res.report || res.summary || '';
-    setStatus('DC operating point calculated');
-  } catch (e) {
-    out.textContent = String((e && e.message) || e);
-    setStatus(out.textContent, true);
-  }
-}
 
 function run() {
   const scx = docSerialize();
@@ -757,15 +726,6 @@ function bindPanel() {
   $('btn-undo').addEventListener('click', docUndo);
   $('btn-redo').addEventListener('click', docRedo);
   $('btn-open').addEventListener('click', () => $('file').click());
-  $('dc-calc').addEventListener('click', calculateDcOperatingPoint);
-  ['vdd', 'vthn', 'vthp', 'uncox', 'upcox', 'assume_sat',
-   'include_clm', 'dc_mode'].forEach((id) => {
-    const el = $(id);
-    if (el) el.addEventListener('change', () => {
-      const r = $('dc-result');
-      if (r) r.textContent = '';
-    });
-  });
   $('btn-examples').addEventListener('click', openExamplesDialog);
   $('examples-close').addEventListener('click', () => $('examples').close());
   $('file').addEventListener('change', (e) => {
