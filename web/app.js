@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '124';
+const BUILD = '126';
 
 const $ = (id) => document.getElementById(id);
 
@@ -971,12 +971,21 @@ const ANALYSIS_DEMOS = [
 <component id="G1" kind="GND" value="" size-db="0"><pin name="GND" net="0"/></component>
 </components></netlist><schematic><placements>
 <placement ref="VDD1" x="450" y="80" rot="0" flip-h="false" flip-v="false"/>
-<placement ref="RREF" x="450" y="150" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="RREF" x="450" y="150" rot="270" flip-h="false" flip-v="false"/>
 <placement ref="M1" x="450" y="260" rot="0" flip-h="false" flip-v="false"/>
 <placement ref="M2" x="580" y="260" rot="0" flip-h="false" flip-v="false"/>
-<placement ref="RL" x="580" y="150" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="RL" x="580" y="150" rot="270" flip-h="false" flip-v="false"/>
 <placement ref="G1" x="450" y="380" rot="0" flip-h="false" flip-v="false"/>
-</placements><wires/><labels/></schematic></envlp>`;
+</placements><wires>
+<wire><start ref="VDD1" pin="VDD"/><end ref="RREF" pin="a"/></wire>
+<wire><start ref="VDD1" pin="VDD"/><point x="580" y="80"/><end ref="RL" pin="a"/></wire>
+<wire><start ref="RREF" pin="b"/><end ref="M1" pin="D"/></wire>
+<wire><start ref="M1" pin="G"/><point x="410" y="220"/><end ref="M1" pin="D"/></wire>
+<wire><start ref="M2" pin="G"/><point x="540" y="200"/><point x="410" y="200"/><end ref="M1" pin="G"/></wire>
+<wire><start ref="M2" pin="D"/><end ref="RL" pin="b"/></wire>
+<wire><start ref="M1" pin="S"/><end ref="G1" pin="GND"/></wire>
+<wire><start ref="M2" pin="S"/><point x="580" y="380"/><end ref="G1" pin="GND"/></wire>
+</wires><labels/></schematic></envlp>`;
       docOpen(xml);
       $('kind').value = 'DC';
       $('output').value = 'V(out)';
@@ -1006,14 +1015,27 @@ const ANALYSIS_DEMOS = [
 <component id="G1" kind="GND" value="" size-db="0"><pin name="GND" net="0"/></component>
 </components></netlist><schematic><placements>
 <placement ref="VDD1" x="450" y="60" rot="0" flip-h="false" flip-v="false"/>
-<placement ref="RREF" x="450" y="130" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="RREF" x="450" y="130" rot="270" flip-h="false" flip-v="false"/>
 <placement ref="M3" x="450" y="230" rot="0" flip-h="false" flip-v="false"/>
 <placement ref="M1" x="450" y="340" rot="0" flip-h="false" flip-v="false"/>
 <placement ref="M4" x="600" y="230" rot="0" flip-h="false" flip-v="false"/>
 <placement ref="M2" x="600" y="340" rot="0" flip-h="false" flip-v="false"/>
-<placement ref="RL" x="600" y="120" rot="90" flip-h="false" flip-v="false"/>
+<placement ref="RL" x="600" y="120" rot="270" flip-h="false" flip-v="false"/>
 <placement ref="G1" x="450" y="440" rot="0" flip-h="false" flip-v="false"/>
-</placements><wires/><labels/></schematic></envlp>`;
+</placements><wires>
+<wire><start ref="VDD1" pin="VDD"/><end ref="RREF" pin="a"/></wire>
+<wire><start ref="VDD1" pin="VDD"/><point x="600" y="60"/><end ref="RL" pin="a"/></wire>
+<wire><start ref="RREF" pin="b"/><end ref="M3" pin="D"/></wire>
+<wire><start ref="M3" pin="G"/><point x="410" y="190"/><end ref="M3" pin="D"/></wire>
+<wire><start ref="M4" pin="G"/><point x="560" y="210"/><point x="410" y="210"/><end ref="M3" pin="G"/></wire>
+<wire><start ref="M3" pin="S"/><end ref="M1" pin="D"/></wire>
+<wire><start ref="M1" pin="G"/><point x="410" y="300"/><end ref="M1" pin="D"/></wire>
+<wire><start ref="M2" pin="G"/><point x="560" y="410"/><point x="410" y="410"/><end ref="M1" pin="G"/></wire>
+<wire><start ref="M4" pin="S"/><end ref="M2" pin="D"/></wire>
+<wire><start ref="M4" pin="D"/><end ref="RL" pin="b"/></wire>
+<wire><start ref="M1" pin="S"/><end ref="G1" pin="GND"/></wire>
+<wire><start ref="M2" pin="S"/><point x="600" y="440"/><end ref="G1" pin="GND"/></wire>
+</wires><labels/></schematic></envlp>`;
       docOpen(xml);
       $('kind').value = 'DC';
       $('output').value = 'V(out)';
