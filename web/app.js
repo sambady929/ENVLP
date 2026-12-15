@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '114';
+const BUILD = '115';
 
 const $ = (id) => document.getElementById(id);
 
@@ -87,6 +87,18 @@ $('dc_mode').addEventListener('change', applyKind);
 
 
 let last = null;   // the last analysis result
+let hasRun = false;
+let autoRunTimer = null;
+
+function scheduleAnalysisRefresh() {
+  if (!hasRun) return;
+  if (autoRunTimer) clearTimeout(autoRunTimer);
+  autoRunTimer = setTimeout(() => {
+    autoRunTimer = null;
+    if (hasRun) run();
+  }, 350);
+}
+window.scheduleAnalysisRefresh = scheduleAnalysisRefresh;
 
 function run() {
   const scx = docSerialize();
@@ -109,6 +121,7 @@ function run() {
         return;
       }
       last = res;
+      hasRun = true;
       render(res);
       setStatus('');
     } catch (e) {
@@ -752,6 +765,7 @@ function bindPanel() {
   });
   $('clear-results').addEventListener('click', () => {
     last = null;
+    hasRun = false;
     $('report').textContent = '';
     $('math').innerHTML = '';
     $('plot').innerHTML = '';

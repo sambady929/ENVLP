@@ -97,6 +97,12 @@ function docSet(ops) {
   if (!ops.length) return;
   ED.doc = JSON.parse(callStr('envlp_doc_set', JSON.stringify(ops)));
   afterChange();
+  // An analysis already on screen should reflect the edited circuit. Batch
+  // edits are debounced by the app so dragging a part does not solve on every
+  // mouse move.
+  if (window.scheduleAnalysisRefresh &&
+      ops.some((o) => o.op !== 'begin' && o.op !== 'end'))
+    window.scheduleAnalysisRefresh();
 }
 function docGeometry() { return backend('envlp_doc_geometry'); }
 function docSerialize() { return backend('envlp_doc_serialize').scx; }
