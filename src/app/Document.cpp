@@ -23,6 +23,19 @@ namespace {
 
 constexpr double kJoinTol = 9.0; // px: pin/wire endpoints within this touch
 
+// A newly placed or loaded main passive must have a useful, visible value.
+// Empty values used to fall back silently to a unity estimate (and no text on
+// the drawing), which made an RC/RL circuit look like it had no real parts.
+void apply_passive_default(syms::Component& c) {
+    if (!c.value_text.empty()) return;
+    switch (c.kind) {
+        case syms::Kind::R: c.value_text = "1k"; break;
+        case syms::Kind::C: c.value_text = "1u"; break;
+        case syms::Kind::L: c.value_text = "1n"; break;
+        default: break;
+    }
+}
+
 // Defined below (net resolution); used by remove_wire above.
 bool point_on_seg(Pt p, Pt a, Pt b, double tol);
 
@@ -86,11 +99,9 @@ std::string Document::add(const syms::Component& c, double x, double y) {
     nc.nodes.assign(syms::pin_count(c.kind), "");
     // A freshly placed main passive gets a sensible, non-degenerate value.
     // Explicit values (and values on copies/pastes) are left untouched.
+    apply_passive_default(nc);
     if (nc.value_text.empty()) {
         switch (nc.kind) {
-            case syms::Kind::R: nc.value_text = "1k"; break;
-            case syms::Kind::C: nc.value_text = "1p"; break;
-            case syms::Kind::L: nc.value_text = "1n"; break;
             // Notation with content: give a placed instance something
             // visible (and selectable) until the user edits it.
             case syms::Kind::ANNOT_TEXT: nc.value_text = "Text"; break;
@@ -2788,6 +2799,7 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.ref = x.attr("id");
             c.kind = kind;
             c.value_text = x.attr("value");
+            apply_passive_default(c);
             c.size_db = int(node_num(x, "size-db", 0.0));
             c.note_font_size = int(node_num(x, "font-size", 14.0));
             c.note_bold = parse_bool(x.attr("bold", "false"), false);
@@ -3422,6 +3434,7 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
         if (s.kind == syms::Kind::R || s.kind == syms::Kind::C ||
             s.kind == syms::Kind::L) {
             c.value_text = attr(s, "value");
+            apply_passive_default(c);
         } else if (s.kind == syms::Kind::V || s.kind == syms::Kind::I) {
             // LTspice keeps source waveforms in Value/Value2. ENVLP separates
             // the DC and AC excitations; the common DC/AC forms map directly,
@@ -3764,6 +3777,7 @@ bool Document::deserialize_legacy(const std::string& data, std::string& err) {
             c.ref = ref;
             c.kind = k;
             c.value_text = val;
+            apply_passive_default(c);
             c.size_db = std::atoi(sdb.c_str());
             c.nodes.assign(syms::pin_count(k), "");
             // K stores its two coupled-inductor refs at the end of the line;
