@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '108';
+const BUILD = '109';
 
 const $ = (id) => document.getElementById(id);
 
@@ -42,7 +42,7 @@ function options() {
     sweep: $('sweep_type').value,
     t_step: pyNum($('tstep').value) || 1e-6,
     t_stop: pyNum($('tstop').value) || 1e-3,
-    t_start: pyNum($('tstart').value) || 0,
+    t_start: 0,
     dc_mode: parseInt($('dc_mode').value, 10) || 1,
     vdd: parseFloat($('vdd').value) || 5,
     vthn: parseFloat($('vthn').value) || 0.6,

@@ -2112,6 +2112,39 @@ function splitSi(text) {
 
 const isSource = (kind) => kind === 'V' || kind === 'I';
 
+// Source waveform editor. The engine stores one canonical waveform string in
+// `value_text`, but the user edits it as a type plus ordinary parameter fields
+// (never as a SPICE directive).
+const WAVE_DEFAULTS = {
+  PULSE: ['0', '1', '0', '1n', '1n', '10u', '20u'],
+  SIN: ['0', '1', '1k', '0', '0'],
+  PWL: ['0', '0', '1u', '1'],
+};
+const WAVE_LABELS = {
+  PULSE: ['V1', 'V2', 'Delay', 'Rise', 'Fall', 'Width', 'Period'],
+  SIN: ['Offset', 'Amplitude', 'Freq', 'Delay', 'Theta'],
+};
+function parseSourceWave(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return { type: 'DC', args: [] };
+  const m = /^([A-Za-z]+)\s*\((.*)\)\s*$/s.exec(raw);
+  if (m) {
+    let type = m[1].toUpperCase();
+    if (type === 'SINE') type = 'SIN';
+    const args = m[2].split(/[\s,]+/).filter(Boolean);
+    if (type === 'PULSE' || type === 'SIN' || type === 'PWL')
+      return { type: type, args: args };
+    return { type: 'CUSTOM', args: args, raw: raw };
+  }
+  if (/^(dc|ac)\b/i.test(raw) || /^[-+]?[0-9.]/.test(raw))
+    return { type: 'DC', args: [] };
+  return { type: 'CUSTOM', args: [], raw: raw };
+}
+function waveString(type, args) {
+  if (type === 'DC') return '';
+  return type + '(' + args.join(' ') + ')';
+}
+
 function renderProps() {
   const host = document.getElementById('props');
   host.innerHTML = '';
@@ -2508,16 +2541,100 @@ function renderProps() {
         docSet([{ op: 'value', ref: ref, field: 'dc', text: t }]), unit));
       row('AC', siField(c.ac || '', (t) =>
         docSet([{ op: 'value', ref: ref, field: 'ac', text: t }]), unit));
-      const wave = document.createElement('input');
-      wave.type = 'text';
-      wave.value = c.value || '';
-      wave.placeholder = 'PULSE(0 1 0 1n 1n 10u 20u)';
-      wave.title = 'Transient waveform: PULSE(...), SIN(...), PWL(...), ' +
-        'DC value, or a plain number';
-      wave.addEventListener('change', () =>
+      const parsed = parseSourceWave(c.value);
+      const waveType = document.createElement('select');
+      waveType.innerHTML =
+        '<option value="DC">Constant / DC</option>' +
+        '<option value="PULSE">Pulse</option>' +
+        '<option value="SIN">Sine</option>' +
+        '<option value="PWL">Piecewise linear</option>' +
+        (parsed.type === 'CUSTOM'
+          ? '<option value="CUSTOM">Imported waveform</option>' : '');
+      waveType.value = parsed.type;
+      const setWave = (type, args) =>
         docSet([{ op: 'value', ref: ref, field: 'value',
-                  text: wave.value }]));
-      row('Transient', wave);
+                  text: waveString(type, args) }]);
+      waveType.addEventListener('change', () => {
+        const t = waveType.value;
+        if (t === 'DC') setWave('DC', []);
+        else setWave(t, (WAVE_DEFAULTS[t] || []).slice());
+      });
+      row('Waveform', waveType);
+
+      if (parsed.type === 'CUSTOM') {
+        const note = document.createElement('div');
+        note.className = 'status';
+        note.textContent = 'This imported waveform is kept as-is.';
+        host.appendChild(note);
+      } else if (parsed.type === 'PULSE' || parsed.type === 'SIN') {
+        const labels = WAVE_LABELS[parsed.type];
+        const args = (WAVE_DEFAULTS[parsed.type] || []).slice();
+        for (let i = 0; i < labels.length; ++i)
+          if (parsed.args[i] !== undefined) args[i] = parsed.args[i];
+        for (let i = 0; i < labels.length; ++i) {
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.value = args[i] || '';
+          input.title = labels[i];
+          input.addEventListener('change', () => {
+            args[i] = input.value.trim();
+            setWave(parsed.type, args);
+          });
+          row(labels[i], input);
+        }
+      } else if (parsed.type === 'PWL') {
+        const args = parsed.args.slice();
+        const pairs = [];
+        for (let i = 0; i + 1 < args.length; i += 2)
+          pairs.push([args[i], args[i + 1]]);
+        if (!pairs.length) pairs.push(['0', '0'], ['1u', '1']);
+        const sendPairs = () => {
+          const flat = [];
+          for (const p of pairs) flat.push(p[0], p[1]);
+          setWave('PWL', flat);
+        };
+        for (let pi = 0; pi < pairs.length; ++pi) {
+          const wrap = document.createElement('span');
+          wrap.className = 'refshow';
+          const ti = document.createElement('input');
+          ti.type = 'text';
+          ti.value = pairs[pi][0];
+          ti.title = 'time';
+          const vi = document.createElement('input');
+          vi.type = 'text';
+          vi.value = pairs[pi][1];
+          vi.title = 'value';
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.textContent = '×';
+          rm.title = 'Remove this point';
+          ti.addEventListener('change', () => {
+            pairs[pi][0] = ti.value.trim();
+            sendPairs();
+          });
+          vi.addEventListener('change', () => {
+            pairs[pi][1] = vi.value.trim();
+            sendPairs();
+          });
+          rm.addEventListener('click', () => {
+            if (pairs.length > 1) pairs.splice(pi, 1);
+            sendPairs();
+          });
+          wrap.appendChild(ti);
+          wrap.appendChild(vi);
+          wrap.appendChild(rm);
+          row('PWL point', wrap);
+        }
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.textContent = 'Add point';
+        add.addEventListener('click', () => {
+          const last = pairs[pairs.length - 1] || ['0', '0'];
+          pairs.push([last[0], '0']);
+          sendPairs();
+        });
+        row('PWL', add);
+      }
     } else if (c.has_value) {
       // Only the kinds whose single value is meaningful get this row: a
       // nullor, transistor, diode, transformer or coupling marker does not.

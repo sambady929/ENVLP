@@ -1038,7 +1038,9 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     // law, or the triode Id = uCox*(W/L)*(Vdsat*Vds - Vds^2/2)).
     std::map<std::string, bool> region_sat; // ref -> saturated?
     std::map<std::string, MosRegion> region_of; // ref -> explicit region
+    NumericDcResult region_nr;                  // numeric bias/region check
     bool have_region = false;
+    bool have_region_nr = false;
     std::string region_note;
     if (s.tech.dc_mode == DcMode::SquareLaw && !s.tech.assume_saturation) {
         MosModel nm, pm;
@@ -1052,6 +1054,8 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd);
         if (nr.ok) {
             have_region = true;
+            have_region_nr = true;
+            region_nr = nr;
             for (const auto& op : nr.mos) {
                 region_sat[op.ref] = op.saturated;
                 region_of[op.ref] = op.region;
@@ -1362,6 +1366,17 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                            ")";
                 rep += "\n";
             }
+        }
+    }
+    if (have_region_nr && !region_nr.mos.empty()) {
+        rep += "\nNumeric region check (uCox, W/L; actual bias):\n";
+        for (const auto& op : region_nr.mos) {
+            char b[192];
+            std::snprintf(b, sizeof(b),
+                          "  %s: Vgs=%.5g Vds=%.5g Id=%.5g A region=%s\n",
+                          op.ref.c_str(), op.vgs, op.vds, op.id,
+                          mos_region_name(op.region));
+            rep += b;
         }
     }
     cr.report = rep;
