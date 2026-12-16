@@ -4221,7 +4221,7 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
     // For a linear first-order network driven by a STEP, add the closed-form
     // time-domain equation alongside the numerical waveform. This is the
     // equation a designer expects to see for a simple RC/RL transient.
-    std::string eq_text, eq_latex;
+    std::string eq_text, eq_latex, eq_note;
     bool linear = true;
     for (const auto& cc : c.comps) {
         switch (cc.kind) {
@@ -4383,12 +4383,19 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                                                       : t_sym;
                                 ex den = 1 +
                                          GiNaC::pow(omega * b1, 2);
-                                ex body =
-                                    GiNaC::sin(omega * u) -
-                                    omega * b1 * GiNaC::cos(omega * u) +
-                                    omega * b1 * GiNaC::exp(-u / b1);
-                                ex resp = a0 * ex(sn.offset) +
-                                          a0 * ex(sn.amplitude) / den * body;
+                                // One phase-shifted sine (steady state) plus
+                                // the turn-on exponential needed to satisfy the
+                                // zero initial condition at t=0. This is much
+                                // easier to read than separate sin/cos terms.
+                                ex phase = GiNaC::atan(omega * b1);
+                                ex amp = a0 * ex(sn.amplitude) /
+                                         GiNaC::sqrt(den);
+                                ex steady = a0 * ex(sn.offset) +
+                                            amp * GiNaC::sin(omega * u - phase);
+                                ex turn_on =
+                                    a0 * ex(sn.amplitude) * omega * b1 / den *
+                                    GiNaC::exp(-u / b1);
+                                ex resp = steady + turn_on;
                                 std::string expr = pretty(resp);
                                 std::string tex = to_latex(resp);
                                 if (sn.delay > 0.0) {
@@ -4399,6 +4406,9 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                                 }
                                 eq_text = label + "(t) = " + expr;
                                 eq_latex = label + "(t) = " + tex;
+                                eq_note =
+                                    "steady-state sine + turn-on exponential "
+                                    "from the zero initial condition";
                             } else if (!sn.is_sine) {
                                 const std::string K = pretty(a0);
                                 eq_text = label + "(t) = (" + K + "/(" + tau +
@@ -4420,7 +4430,9 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
         }
     }
     if (!eq_text.empty()) {
-        cr.report = "Transient equation:\n  " + eq_text + "\n\n" + cr.report;
+        std::string header = "Transient equation:\n  " + eq_text + "\n";
+        if (!eq_note.empty()) header += "  (" + eq_note + ")\n";
+        cr.report = header + "\n" + cr.report;
         cr.text = eq_text;
         cr.latex = eq_latex;
     }
