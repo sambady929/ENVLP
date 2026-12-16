@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '161';
+const BUILD = '162';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -123,12 +123,11 @@ let hasRun = false;
 let autoRunTimer = null;
 
 function scheduleAnalysisRefresh() {
-  if (!hasRun) return;
-  if (autoRunTimer) clearTimeout(autoRunTimer);
-  autoRunTimer = setTimeout(() => {
-    autoRunTimer = null;
-    if (hasRun) run();
-  }, 350);
+  // Editing the schematic only changes the document. DC/transient (and every
+  // other analysis) waits for an explicit "Run analysis"; silently re-solving
+  // while a value or waveform field is being edited is surprising and can
+  // trigger a long transient on every keystroke/blur.
+  autoRunTimer = null;
 }
 window.scheduleAnalysisRefresh = scheduleAnalysisRefresh;
 
