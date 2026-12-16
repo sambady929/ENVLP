@@ -87,7 +87,21 @@ struct SourceStep {
     double before = 0.0;
     double after = 0.0;
 };
+struct SourceSine {
+    bool is_sine = false;
+    double offset = 0.0;
+    double amplitude = 0.0;
+    double freq = 0.0;
+    double delay = 0.0;
+    double theta = 0.0;
+};
+struct SourceTiming {
+    bool has_period = false;
+    double period = 0.0;
+};
 SourceStep transient_step_info(const Component& c);
+SourceSine transient_sine_info(const Component& c);
+SourceTiming transient_source_timing(const Component& c);
 double transient_source_value(const Component& c, double t, double t_stop);
 
 // Fixed-step backward-Euler transient solve. The DC operating point at t=0

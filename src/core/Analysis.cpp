@@ -4065,6 +4065,19 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
     to.t_step = s.t_step;
     to.t_stop = s.t_stop;
     to.t_start = s.t_start;
+    std::string auto_step_note;
+    for (const auto& cc : c.comps) {
+        if (cc.kind != Kind::V && cc.kind != Kind::I) continue;
+        SourceTiming timing = transient_source_timing(cc);
+        if (!timing.has_period || !(timing.period > 0.0)) continue;
+        const double h = timing.period / 40.0;
+        if (h < to.t_step) {
+            to.t_step = h;
+            auto_step_note = "time step reduced to " + eng::format_si(h, 6) +
+                             " s to resolve " + cc.ref + " (" +
+                             eng::format_si(timing.period, 6) + " s period)\n";
+        }
+    }
     TransientResult tr = solve_transient_numeric(c, nm, pm, s.tech.vdd, to);
     if (!tr.ok) throw std::runtime_error(tr.error);
     if (tr.points.empty())
@@ -4188,8 +4201,9 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
     std::snprintf(b, sizeof(b),
                   "Transient analysis -- backward Euler\n"
                   "t_step = %.6g s, t_stop = %.6g s, points = %zu\n",
-                  s.t_step, s.t_stop, tr.points.size());
+                  to.t_step, s.t_stop, tr.points.size());
     cr.report = b;
+    if (!auto_step_note.empty()) cr.report += auto_step_note;
     cr.report += "----------------------------------------\n";
     std::snprintf(b, sizeof(b), "final %s = %.9g\n", label.c_str(),
                   value_at(last));
@@ -4245,7 +4259,7 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
             const size_t open = w.find('(');
             const size_t close = w.rfind(')');
             if (open != std::string::npos && close > open &&
-                (lw.rfind("step", 0) == 0 || lw.rfind("pulse", 0) == 0)) {
+                lw.rfind("step", 0) == 0) {
                 std::string body = w.substr(open + 1, close - open - 1);
                 for (char& ch : body)
                     if (ch == ',') ch = ' ';
@@ -4328,6 +4342,93 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
             } catch (...) {
                 // The symbolic transfer may be unavailable for a topology;
                 // the numerical waveform is still valid.
+            }
+        }
+        // A sine first-order response has a compact closed form. For the other
+        // non-step waveforms keep the first-order convolution expression, so
+        // every transient source still gets a symbolic output.
+        if (eq_text.empty() && source) {
+            try {
+                AnalysisSpec tf = s;
+                tf.kind = AnalysisKind::TransferFunction;
+                tf.input_ref = src;
+                tf.output = s.output;
+                CardResult tfr = analyze_tf(c, tf);
+                if (tfr.has_transfer) {
+                    ex s_sym = tfr.transfer.params.get("s");
+                    const ex& np = tfr.transfer.pruned.num_poly;
+                    const ex& dp = tfr.transfer.pruned.den_poly;
+                    int nd = 0, dd = 0;
+                    try {
+                        nd = np.has(s_sym) ? np.degree(s_sym) : 0;
+                        dd = dp.has(s_sym) ? dp.degree(s_sym) : 0;
+                    } catch (...) {
+                        dd = -1;
+                    }
+                    if (dd == 1) {
+                        ex a0 = np.coeff(s_sym, 0);
+                        ex a1 = nd == 1 ? np.coeff(s_sym, 1) : ex(0);
+                        ex b1 = dp.coeff(s_sym, 1);
+                        if (!b1.is_zero()) {
+                            const std::string tau = pretty(b1);
+                            SourceSine sn = transient_sine_info(*source);
+                            if (sn.is_sine && a1.is_zero() &&
+                                sn.freq > 0.0 && std::fabs(sn.theta) < 1e-15) {
+                                const std::string K = pretty(a0);
+                                const std::string A = pretty(ex(sn.offset));
+                                const std::string B = pretty(ex(sn.amplitude));
+                                const std::string w =
+                                    "2*pi*" + pretty(ex(sn.freq));
+                                const std::string u =
+                                    sn.delay > 0.0
+                                        ? "(t-" + pretty(ex(sn.delay)) + ")"
+                                        : "t";
+                                const std::string den =
+                                    "1+(" + w + "*" + tau + ")^2";
+                                const std::string body =
+                                    "sin(" + w + "*" + u + ") - " + w +
+                                    "*" + tau + "*cos(" + w + "*" + u + ") + " +
+                                    w + "*" + tau + "*exp(-" + u + "/(" +
+                                    tau + "))";
+                                std::string expr = K + "*" + A + " + " + K +
+                                                   "*" + B + "/(" + den + ")*(" +
+                                                   body + ")";
+                                const std::string tau_tex = to_latex(b1);
+                                const std::string u_tex =
+                                    sn.delay > 0.0
+                                        ? "(t-" + to_latex(ex(sn.delay)) + ")"
+                                        : "t";
+                                const std::string tex =
+                                    to_latex(a0) + "\\cdot " +
+                                    to_latex(ex(sn.offset)) + " + \\frac{" +
+                                    to_latex(a0) + "\\cdot " +
+                                    to_latex(ex(sn.amplitude)) + "}{1+(\\omega " +
+                                    tau_tex + ")^2}\\left(\\sin(\\omega " +
+                                    u_tex + ")-\\omega " + tau_tex +
+                                    "\\cos(\\omega " + u_tex + ")+\\omega " +
+                                    tau_tex + "e^{-" + u_tex + "/" + tau_tex +
+                                    "}\\right)";
+                                if (sn.delay > 0.0)
+                                    expr += " for t >= " + pretty(ex(sn.delay));
+                                eq_text = label + "(t) = " + expr;
+                                eq_latex = label + "(t) = " + tex;
+                            } else if (!sn.is_sine) {
+                                const std::string K = pretty(a0);
+                                eq_text = label + "(t) = (" + K + "/(" + tau +
+                                          "))*Integral(0,t," + src +
+                                          "(x)*exp(-(t-x)/(" + tau + "))) + " +
+                                          label + "(0)*exp(-t/(" + tau + "))";
+                                eq_latex = label + "(t) = \\frac{" + to_latex(a0) +
+                                           "}{" + to_latex(b1) +
+                                           "}\\int_0^t " + src +
+                                           "(\\xi)e^{-(t-\\xi)/" +
+                                           to_latex(b1) + "}\\,d\\xi";
+                            }
+                        }
+                    }
+                }
+            } catch (...) {
+                // Keep the numerical result if the symbolic path is singular.
             }
         }
     }

@@ -718,6 +718,42 @@ SourceStep transient_step_info(const Component& c) {
     return s;
 }
 
+SourceSine transient_sine_info(const Component& c) {
+    SourceSine s;
+    const std::string w = tr_trim(c.value_text);
+    if (!tr_prefix(w, "sin")) return s;
+    auto a = tr_args(w);
+    s.is_sine = true;
+    s.offset = tr_num(a, 0, 0.0);
+    s.amplitude = tr_num(a, 1, 0.0);
+    s.freq = tr_num(a, 2, 0.0);
+    s.delay = tr_num(a, 3, 0.0);
+    s.theta = tr_num(a, 4, 0.0);
+    return s;
+}
+
+SourceTiming transient_source_timing(const Component& c) {
+    SourceTiming t;
+    const std::string w = tr_trim(c.value_text);
+    const std::string lw = tr_lower(w);
+    if (tr_prefix(lw, "sin")) {
+        auto a = tr_args(w);
+        const double f = tr_num(a, 2, 0.0);
+        if (f > 0.0) {
+            t.has_period = true;
+            t.period = 1.0 / f;
+        }
+    } else if (tr_prefix(lw, "pulse")) {
+        auto a = tr_args(w);
+        double per = tr_num(a, 6, 0.0);
+        if (per > 0.0) {
+            t.has_period = true;
+            t.period = per;
+        }
+    }
+    return t;
+}
+
 double transient_source_value(const Component& c, double t, double t_stop) {
     return tr_source_value(c, t, t_stop);
 }
