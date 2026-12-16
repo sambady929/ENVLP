@@ -2407,6 +2407,9 @@ std::string Document::serialize() const {
         if (c.show_value) o << " show-value=\"true\"";
         if (c.ref_font_size != 16)
             o << " ref-font-size=\"" << c.ref_font_size << "\"";
+        if (c.label_dx != 0.0 || c.label_dy != 0.0)
+            o << " label-dx=\"" << fmt_num(c.label_dx)
+              << "\" label-dy=\"" << fmt_num(c.label_dy) << "\"";
         if (!c.poly_coeffs.empty()) {
             o << " poly=\"";
             for (size_t pi = 0; pi < c.poly_coeffs.size(); ++pi) {
@@ -2638,6 +2641,8 @@ std::string Document::serialize_legacy() const {
             if (c.ac_text != "1" && !c.ac_text.empty())
                 o << " ac=" << c.ac_text;
         }
+        if (c.label_dx != 0.0 || c.label_dy != 0.0)
+            o << " label=" << c.label_dx << "," << c.label_dy;
         // Mirror copies carry "mirror=<unit> mult=<m>" after the links.
         if (!c.mirror_ref.empty())
             o << " mirror=" << c.mirror_ref << " mult=" << c.mirror_num()
@@ -2820,6 +2825,8 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.show_ref = parse_bool(x.attr("show-ref", "true"), true);
             c.show_value = parse_bool(x.attr("show-value", "false"), false);
             c.ref_font_size = int(node_num(x, "ref-font-size", 16.0));
+            c.label_dx = node_num(x, "label-dx", 0.0);
+            c.label_dy = node_num(x, "label-dy", 0.0);
             c.note_arrow_start =
                 parse_bool(x.attr("arrow-start", "false"), false);
             c.note_arrow_end = parse_bool(x.attr("arrow-end", "true"), true);
@@ -3808,6 +3815,12 @@ bool Document::deserialize_legacy(const std::string& data, std::string& err) {
                     c.dc_text = extra.substr(3);
                 } else if (extra.rfind("ac=", 0) == 0) {
                     c.ac_text = extra.substr(3);
+                } else if (extra.rfind("label=", 0) == 0) {
+                    double lx = 0.0, ly = 0.0;
+                    if (std::sscanf(extra.c_str() + 6, "%lf,%lf", &lx, &ly) == 2) {
+                        c.label_dx = lx;
+                        c.label_dy = ly;
+                    }
                 } else if (extra == "show-value=1") {
                     c.show_value = true;
                 } else {

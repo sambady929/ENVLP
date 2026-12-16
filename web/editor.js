@@ -30,6 +30,7 @@ const ED = {
   placeFlipH: false,
   placeFlipV: false,
   selection: new Set(), // selected component refs
+  refBoxes: new Map(),  // component ref -> last drawn label box (world units)
   wireSel: new Set(),   // selected wire indices (a marquee takes them all)
   selWire: -1,          // the wire under the cursor / last clicked
   selSeg: -1,           // the segment of that wire (a wire drag moves it)
@@ -187,6 +188,7 @@ function draw() {
   ctx.scale(ED.zoom, ED.zoom);
 
   const doc = ED.doc || { components: [], wires: [], labels: [] };
+  ED.refBoxes.clear();
   drawComponents(ctx, doc, 'background');
   drawWires(ctx, doc);
   drawComponents(ctx, doc, 'circuit');
@@ -563,6 +565,24 @@ function drawComponentRef(ctx, c, x, y, align, baseline) {
   if (tail) {
     ctx.font = subFont;
     ctx.fillText(tail, start + wRest, y + size * 0.22);
+  }
+  if (ED.refBoxes && total > 0) {
+    // The canvas context is translated by the user offset while drawing, but
+    // these are local label coordinates; add the offset for the hit box too.
+    const ox = Number(c.label_dx) || 0;
+    const oy = Number(c.label_dy) || 0;
+    const top = (baseline === 'top' ? y
+        : baseline === 'bottom' ? y - size * 1.15
+        : y - size * 0.65) + oy;
+    const sx = start + ox;
+    const box = ED.refBoxes.get(c.ref) || {
+      x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity,
+    };
+    box.x0 = Math.min(box.x0, sx - 2);
+    box.x1 = Math.max(box.x1, sx + total + 2);
+    box.y0 = Math.min(box.y0, top);
+    box.y1 = Math.max(box.y1, top + size * 1.35);
+    ED.refBoxes.set(c.ref, box);
   }
 }
 
@@ -1015,6 +1035,9 @@ function drawComponents(ctx, doc, wantLayer) {
     ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
     ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
     ctx.textAlign = 'center';
+    // User-dragged reference/value block. Body and pins stay fixed.
+    ctx.save();
+    ctx.translate(Number(c.label_dx) || 0, Number(c.label_dy) || 0);
 
     if (isGnd) {
       // no label
@@ -1115,7 +1138,7 @@ function drawComponents(ctx, doc, wantLayer) {
       // A transistor's gate/base is pin 1. Put the label on the side
       // opposite it, so a flipped or rotated device never has the name
       // riding over the control lead; everything else goes to the right.
-      let x = box[2] + (isTrans ? 1.5 : 4);
+      let x = box[2] + (isTrans ? 0.5 : 4);
       let align = 'left';
       if (isTrans && c.pins && c.pins.length > 1 &&
           c.pins[1].x > (box[0] + box[2]) / 2) {
@@ -1151,6 +1174,7 @@ function drawComponents(ctx, doc, wantLayer) {
         for (const line of paras) { ctx.fillText(line, x, y); y += 13; }
       }
     }
+    ctx.restore();
 
     // Connection points (pins) are an editing aid, not part of the drawing:
     // they only appear while wiring or placing. The default schematic is
@@ -1259,6 +1283,13 @@ function hitComponent(w) {
                                 c.layer === 'background')
     .sort((a, b) => (b.order || 0) - (a.order || 0));
   for (const c of bg) if (inside(c)) return c;
+  return null;
+}
+function hitComponentRef(w) {
+  for (const [ref, b] of ED.refBoxes || []) {
+    if (w.x >= b.x0 && w.x <= b.x1 && w.y >= b.y0 && w.y <= b.y1)
+      return ref;
+  }
   return null;
 }
 function hitPin(w) {
@@ -1382,6 +1413,26 @@ function bindCanvas() {
       return;
     }
     ED.selLabel = -1;
+
+    // A reference/value label: select its component and drag the annotation
+    // block. This is hit-tested before the component body so grabbing "R1"
+    // does not start moving the part itself.
+    const labelRef = hitComponentRef(w);
+    if (labelRef) {
+      const cc = (ED.doc.components || []).find((x) => x.ref === labelRef);
+      if (cc) {
+        ED.selection.clear();
+        ED.selection.add(labelRef);
+        ED.selWire = -1; ED.selSeg = -1;
+        ED.drag = {
+          mode: 'ref', ref: labelRef, sx: w.x, sy: w.y,
+          ox: Number(cc.label_dx) || 0, oy: Number(cc.label_dy) || 0,
+        };
+        docSet([{ op: 'begin' }]);
+        afterChange();
+        return;
+      }
+    }
 
     // Resize handles belong to the selected shape and sit above everything else.
     const sh = selectedShape();
@@ -1552,6 +1603,14 @@ function bindCanvas() {
                 x: ED.drag.ox + dx, y: ED.drag.oy + dy }]);
       return;
     }
+    if (ED.drag.mode === 'ref') {
+      // One schematic unit granularity; the component itself does not move.
+      const dx = Math.round(w.x - ED.drag.sx);
+      const dy = Math.round(w.y - ED.drag.sy);
+      docSet([{ op: 'label_offset', ref: ED.drag.ref,
+                x: ED.drag.ox + dx, y: ED.drag.oy + dy }]);
+      return;
+    }
     if (ED.drag.mode === 'marquee') {
       ED.drag.x1 = w.x; ED.drag.y1 = w.y;
       const ctx = canvas().getContext('2d');
@@ -1612,6 +1671,7 @@ function bindCanvas() {
     if (ED.drag && ED.drag.mode === 'move') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'wire') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'label') docSet([{ op: 'end' }]);
+    if (ED.drag && ED.drag.mode === 'ref') docSet([{ op: 'end' }]);
     if (ED.drag) { ED.drag = null; afterChange(); }
   });
 

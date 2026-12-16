@@ -225,6 +225,12 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // the drain/source leads. The full bbox is dominated by those long pins,
     // which pushed the name well above the device.
     if (three_pin) symbol_body_bbox(c, pl, bx0, by0, bx1, by1, 0.5);
+    // A user-dragged label offset moves the annotation block only. The body
+    // and every pin stay exactly where they are.
+    bx0 += c.label_dx;
+    bx1 += c.label_dx;
+    by0 += c.label_dy;
+    by1 += c.label_dy;
 
     if (c.kind == Kind::VDD) {
         // A supply rail always reads just "VDD" above the glyph. Its voltage
@@ -293,7 +299,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // A tight margin. Horizontal passive/amplifier labels hug the body (the
     // bbox already pads), and the resistor/inductor/op-amp bodies do not need
     // the full bounding box height, so pull them in a little more.
-    double gap = three_pin ? 0.5 : 1.5;
+    const bool bjt = c.kind == Kind::NPN || c.kind == Kind::PNP;
+    double gap = bjt ? 0.0 : (three_pin ? 0.5 : 1.5);
     double val_gap = amplifier ? 10.0 : 2.0;
     if (horizontal) {
         switch (c.kind) {
