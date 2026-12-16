@@ -4374,42 +4374,29 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                             SourceSine sn = transient_sine_info(*source);
                             if (sn.is_sine && a1.is_zero() &&
                                 sn.freq > 0.0 && std::fabs(sn.theta) < 1e-15) {
-                                const std::string K = pretty(a0);
-                                const std::string A = pretty(ex(sn.offset));
-                                const std::string B = pretty(ex(sn.amplitude));
-                                const std::string w =
-                                    "2*pi*" + pretty(ex(sn.freq));
-                                const std::string u =
-                                    sn.delay > 0.0
-                                        ? "(t-" + pretty(ex(sn.delay)) + ")"
-                                        : "t";
-                                const std::string den =
-                                    "1+(" + w + "*" + tau + ")^2";
-                                const std::string body =
-                                    "sin(" + w + "*" + u + ") - " + w +
-                                    "*" + tau + "*cos(" + w + "*" + u + ") + " +
-                                    w + "*" + tau + "*exp(-" + u + "/(" +
-                                    tau + "))";
-                                std::string expr = K + "*" + A + " + " + K +
-                                                   "*" + B + "/(" + den + ")*(" +
-                                                   body + ")";
-                                const std::string tau_tex = to_latex(b1);
-                                const std::string u_tex =
-                                    sn.delay > 0.0
-                                        ? "(t-" + to_latex(ex(sn.delay)) + ")"
-                                        : "t";
-                                const std::string tex =
-                                    to_latex(a0) + "\\cdot " +
-                                    to_latex(ex(sn.offset)) + " + \\frac{" +
-                                    to_latex(a0) + "\\cdot " +
-                                    to_latex(ex(sn.amplitude)) + "}{1+(\\omega " +
-                                    tau_tex + ")^2}\\left(\\sin(\\omega " +
-                                    u_tex + ")-\\omega " + tau_tex +
-                                    "\\cos(\\omega " + u_tex + ")+\\omega " +
-                                    tau_tex + "e^{-" + u_tex + "/" + tau_tex +
-                                    "}\\right)";
-                                if (sn.delay > 0.0)
-                                    expr += " for t >= " + pretty(ex(sn.delay));
+                                // Build this as a GiNaC expression rather than
+                                // by concatenating strings: GiNaC cancels the
+                                // 1*0 and 1*1 artifacts before printing.
+                                ex t_sym = GiNaC::symbol("t");
+                                ex omega = GiNaC::symbol("omega");
+                                ex u = sn.delay > 0.0 ? t_sym - ex(sn.delay)
+                                                      : t_sym;
+                                ex den = 1 +
+                                         GiNaC::pow(omega * b1, 2);
+                                ex body =
+                                    GiNaC::sin(omega * u) -
+                                    omega * b1 * GiNaC::cos(omega * u) +
+                                    omega * b1 * GiNaC::exp(-u / b1);
+                                ex resp = a0 * ex(sn.offset) +
+                                          a0 * ex(sn.amplitude) / den * body;
+                                std::string expr = pretty(resp);
+                                std::string tex = to_latex(resp);
+                                if (sn.delay > 0.0) {
+                                    expr += " for t >= " +
+                                            pretty(ex(sn.delay));
+                                    tex += "\\quad t\\ge " +
+                                           to_latex(ex(sn.delay));
+                                }
                                 eq_text = label + "(t) = " + expr;
                                 eq_latex = label + "(t) = " + tex;
                             } else if (!sn.is_sine) {
