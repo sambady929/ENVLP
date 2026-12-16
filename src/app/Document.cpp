@@ -115,9 +115,9 @@ std::string Document::add(const syms::Component& c, double x, double y) {
     circuit.comps.push_back(nc);
 
     Placement pl;
-    // snap to10 px grid
-    pl.x = std::round(x / 10.0) * 10.0;
-    pl.y = std::round(y / 10.0) * 10.0;
+    // snap to the 5-unit schematic grid
+    pl.x = std::round(x / 5.0) * 5.0;
+    pl.y = std::round(y / 5.0) * 5.0;
     pl.rot = 0;
     placements[nc.ref] = pl;
     dirty = true;
@@ -2395,11 +2395,13 @@ std::string Document::serialize() const {
         o << "      <component id=\"" << xml_escape(c.ref) << "\" kind=\""
           << xml_escape(syms::kind_token(c.kind)) << "\" value=\""
           << xml_escape(c.value_text) << "\" size-db=\"" << c.size_db << "\"";
-        if (c.kind == syms::Kind::ANNOT_TEXT || c.kind == syms::Kind::ANNOT_PIN) {
+        if (syms::is_annotation(c.kind)) {
             o << " font-size=\"" << c.note_font_size << "\""
               << " bold=\"" << xml_bool(c.note_bold) << "\""
               << " italic=\"" << xml_bool(c.note_italic) << "\""
               << " underline=\"" << xml_bool(c.note_underline) << "\"";
+            if (c.note_align != "cc")
+                o << " text-align=\"" << xml_escape(c.note_align) << "\"";
         }
         if (!c.show_ref) o << " show-ref=\"false\"";
         if (c.show_value) o << " show-value=\"true\"";
@@ -2811,6 +2813,7 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             apply_passive_default(c);
             c.size_db = int(node_num(x, "size-db", 0.0));
             c.note_font_size = int(node_num(x, "font-size", 14.0));
+            c.note_align = x.attr("text-align", "cc");
             c.note_bold = parse_bool(x.attr("bold", "false"), false);
             c.note_italic = parse_bool(x.attr("italic", "false"), false);
             c.note_underline = parse_bool(x.attr("underline", "false"), false);

@@ -72,6 +72,42 @@ struct WxTarget : SymbolTarget {
     }
 };
 
+// Text inside a drawing-only shape (circle/box/triangle/diamond). The shape
+// itself is in SymbolDraw; the caption is per component and justified inside
+// the current width/height.
+void draw_shape_text(wxDC& dc, const syms::Component& c, const Placement& pl,
+                     const wxColour& ink) {
+    const wxString text = wxString::FromUTF8(c.value_text);
+    if (text.empty()) return;
+    wxFont base = dc.GetFont();
+    wxFont f = base;
+    f.SetPointSize(std::max(6, std::min(72, c.note_font_size)));
+    f.SetWeight(c.note_bold ? wxFONTWEIGHT_BOLD : wxFONTWEIGHT_NORMAL);
+    f.SetStyle(c.note_italic ? wxFONTSTYLE_ITALIC : wxFONTSTYLE_NORMAL);
+    f.SetFaceName("Tahoma");
+    dc.SetFont(f);
+    dc.SetTextForeground(ink);
+    const wxSize ts = dc.GetTextExtent(text);
+    const double w = std::max(6.0, c.note_w);
+    const double h = std::max(6.0, c.note_h);
+    const std::string a = c.note_align.size() >= 2 ? c.note_align : "cc";
+    const char ha = a[0], va = a[1];
+    const double pad = 4.0;
+    double x = pl.x - ts.x / 2.0;
+    double y = pl.y - ts.y / 2.0;
+    if (ha == 'l') x = pl.x - w / 2.0 + pad;
+    else if (ha == 'r') x = pl.x + w / 2.0 - pad - ts.x;
+    if (va == 't') y = pl.y - h / 2.0 + pad;
+    else if (va == 'b') y = pl.y + h / 2.0 - pad - ts.y;
+    dc.DrawText(text, wxPoint(int(x), int(y)));
+    if (c.note_underline) {
+        dc.SetPen(wxPen(ink, 1));
+        dc.DrawLine(int(x), int(y + ts.y - 1), int(x + ts.x),
+                    int(y + ts.y - 1));
+    }
+    dc.SetFont(base);
+}
+
 // Cosmetic text notes and port labels: the content is per component, unlike
 // the fixed gate artwork, so it is drawn here rather than in SymbolDraw.
 void draw_note_text(wxDC& dc, const syms::Component& c, const Placement& pl,
@@ -158,6 +194,11 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         draw_pin_label(dc, c, pl, ink);
         return;
     }
+    if (c.kind == Kind::ANNOT_CIRCLE || c.kind == Kind::ANNOT_RECT ||
+        c.kind == Kind::ANNOT_TRIANGLE || c.kind == Kind::ANNOT_DIAMOND) {
+        draw_shape_text(dc, c, pl, ink);
+        return;
+    }
     // Coupling markers and the remaining cosmetic notation carry no
     // reference/value label.
     if (c.kind == Kind::K || syms::is_annotation(c.kind)) return;
@@ -187,30 +228,15 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         wxFont f = base;
         f.SetPointSize(int(fs));
         f.SetStyle(wxFONTSTYLE_NORMAL);
-        f.SetWeight(wxFONTWEIGHT_BOLD);
+        f.SetWeight(wxFONTWEIGHT_NORMAL);
         f.SetFaceName("Tahoma");
-        wxFont fn = base;
-        fn.SetPointSize(int(fs));
-        fn.SetStyle(wxFONTSTYLE_NORMAL);
-        fn.SetWeight(wxFONTWEIGHT_NORMAL);
-        fn.SetFaceName("Tahoma");
         dc.SetFont(f);
-        const wxString first = "V", rest = "DD";
-        const wxSize fs_ts = dc.GetTextExtent(first);
-        dc.SetFont(fn);
-        const wxSize rs_ts = dc.GetTextExtent(rest);
-        const int width = fs_ts.x + rs_ts.x;
-        const int height = std::max(fs_ts.y, rs_ts.y);
+        const wxString text = "VDD";
+        const wxSize ts = dc.GetTextExtent(text);
         double cx = (bx0 + bx1) / 2.0;
         dc.SetTextForeground(kRefInk);
-        if (c.show_ref) {
-            const int x = int(cx - width / 2.0);
-            const int y = int(by0 - height);
-            dc.SetFont(f);
-            dc.DrawText(first, wxPoint(x, y));
-            dc.SetFont(fn);
-            dc.DrawText(rest, wxPoint(x + fs_ts.x, y));
-        }
+        if (c.show_ref)
+            dc.DrawText(text, wxPoint(int(cx - ts.x / 2.0), int(by0 - ts.y)));
         dc.SetTextForeground(kRefInk);
         dc.SetFont(base);
         return;
@@ -223,31 +249,20 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // each kind uses its own size instead of one fixed offset.
     double fs = std::max(6, std::min(72, c.ref_font_size));
 
-    wxFont ref_bold = base;
-    ref_bold.SetPointSize(int(fs));
-    ref_bold.SetStyle(wxFONTSTYLE_NORMAL);
-    ref_bold.SetWeight(wxFONTWEIGHT_BOLD);
-    ref_bold.SetFaceName("Tahoma");
-    wxFont ref_normal = base;
-    ref_normal.SetPointSize(int(fs));
-    ref_normal.SetStyle(wxFONTSTYLE_NORMAL);
-    ref_normal.SetWeight(wxFONTWEIGHT_NORMAL);
-    ref_normal.SetFaceName("Tahoma");
+    wxFont ref_font = base;
+    ref_font.SetPointSize(int(fs));
+    ref_font.SetStyle(wxFONTSTYLE_NORMAL);
+    ref_font.SetWeight(wxFONTWEIGHT_NORMAL);
+    ref_font.SetFaceName("Tahoma");
+    dc.SetFont(ref_font);
     dc.SetTextForeground(kRefInk);
     wxString ref_text = wxString::FromUTF8(c.ref);
-    const wxString ref_first = ref_text.Left(1);
-    const wxString ref_rest = ref_text.Mid(1);
-    dc.SetFont(ref_bold);
-    const wxSize first_ts = dc.GetTextExtent(ref_first);
-    dc.SetFont(ref_normal);
-    const wxSize rest_ts = dc.GetTextExtent(ref_rest);
-    const int ref_w = first_ts.x + rest_ts.x;
-    const int ref_h = std::max(first_ts.y, rest_ts.y);
+    const wxSize ref_ts = dc.GetTextExtent(ref_text);
+    const int ref_w = ref_ts.x;
+    const int ref_h = ref_ts.y;
     auto draw_ref = [&](int x, int y) {
-        dc.SetFont(ref_bold);
-        dc.DrawText(ref_first, wxPoint(x, y));
-        dc.SetFont(ref_normal);
-        dc.DrawText(ref_rest, wxPoint(x + first_ts.x, y));
+        dc.SetFont(ref_font);
+        dc.DrawText(ref_text, wxPoint(x, y));
     };
     double lh = ref_h;
 

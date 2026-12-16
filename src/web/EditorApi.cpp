@@ -389,6 +389,7 @@ std::string geometry() {
         // Cosmetic text/port notes carry their content in `value` and their
         // presentation in these fields. They are ignored by the analysis.
         js << ",\"font_size\":" << c.note_font_size;
+        js << ",\"text_align\":" << q(c.note_align);
         js << ",\"bold\":" << (c.note_bold ? "true" : "false");
         js << ",\"italic\":" << (c.note_italic ? "true" : "false");
         js << ",\"underline\":" << (c.note_underline ? "true" : "false");
@@ -720,8 +721,8 @@ const char* envlp_doc_set(const char* ops_json) {
         } else if (op == "move") {
             auto it = g_doc.placements.find(get(o, "ref"));
             if (it != g_doc.placements.end()) {
-                it->second.x = std::round(getn(o, "x", it->second.x) / 10.0) * 10.0;
-                it->second.y = std::round(getn(o, "y", it->second.y) / 10.0) * 10.0;
+                it->second.x = std::round(getn(o, "x", it->second.x) / 5.0) * 5.0;
+                it->second.y = std::round(getn(o, "y", it->second.y) / 5.0) * 5.0;
             }
             g_doc.sync_wire_endpoints();
             auto_connect_refs({get(o, "ref")});
@@ -731,8 +732,8 @@ const char* envlp_doc_set(const char* ops_json) {
             if (it != g_doc.placements.end()) {
                 it->second.x += getn(o, "dx", 0);
                 it->second.y += getn(o, "dy", 0);
-                it->second.x = std::round(it->second.x / 10.0) * 10.0;
-                it->second.y = std::round(it->second.y / 10.0) * 10.0;
+                it->second.x = std::round(it->second.x / 5.0) * 5.0;
+                it->second.y = std::round(it->second.y / 5.0) * 5.0;
             }
             g_doc.sync_wire_endpoints();
             auto_connect_refs({get(o, "ref")});
@@ -1046,6 +1047,8 @@ const char* envlp_doc_set(const char* ops_json) {
                 if (field == "font_size") {
                     long n = std::lround(getn(o, "value", c.note_font_size));
                     c.note_font_size = int(std::max(6L, std::min(72L, n)));
+                } else if (field == "align") {
+                    c.note_align = get(o, "value", c.note_align);
                 } else if (field == "bold") {
                     c.note_bold = getb(o, "value", false);
                 } else if (field == "italic") {

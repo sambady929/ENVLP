@@ -31,7 +31,7 @@ wxBEGIN_EVENT_TABLE(SchematicCanvas, wxWindow)
 wxEND_EVENT_TABLE()
 
 namespace {
-constexpr double kGrid = 10.0;
+constexpr double kGrid = 5.0;
 // Electrical hit/capture tolerance, in *screen* px (the reference keeps the
 // capture radius constant on screen, ~6-24 px, so pins stay easy to hit at any
 // zoom). Converted to document units via the current zoom.

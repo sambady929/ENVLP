@@ -102,7 +102,7 @@ std::vector<Pt> pin_offsets(Kind k) {
     case Kind::ANNOT_COMPARATOR: return {{-40, -10}, {-40, 10}, {30, 0}};
     case Kind::ANNOT_SUM:
     case Kind::ANNOT_MUL: return {{-20, 0}, {0, 20}, {20, 0}};
-    case Kind::ANNOT_PIN: return {{0, 16}};
+    case Kind::ANNOT_PIN: return {{0, 15}};
     default:
         return {}; // arrow/text/plus/minus/dot have no connection points
     }
@@ -320,7 +320,7 @@ LocalBox body_local_box(Kind k) {
     case Kind::ANNOT_RECT: return {-22, -16, 22, 16};
     case Kind::ANNOT_TRIANGLE: return {-22, -20, 22, 18};
     case Kind::ANNOT_DIAMOND: return {-22, -22, 22, 22};
-    case Kind::ANNOT_PIN: return {-8, -8, 8, 18};
+    case Kind::ANNOT_PIN: return {-8, -10, 8, 16};
     case Kind::ANNOT_TEXT: return {-12, -10, 12, 10};
     case Kind::ANNOT_DOT: return {-6, -6, 6, 6};
     }

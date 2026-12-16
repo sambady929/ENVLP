@@ -735,8 +735,12 @@ void draw_annotation(Ctx& t, Kind k) {
         t.polyline({{0, -22}, {22, 0}, {0, 22}, {-22, 0}}, true);
         break;
     case Kind::ANNOT_PIN:
-        t.circle(0, -7, 5);
-        t.line(0, -2, 0, 16);
+        // The connection point is (0,15), on the 5-unit schematic grid. Keep
+        // the round terminal at (0,-5) and make the lead the same weight as a
+        // wire so a wire endpoint looks continuous with it.
+        t.w(kWire);
+        t.circle(0, -5, 5);
+        t.line(0, 0, 0, 15);
         break;
     case Kind::ANNOT_TEXT:
         // The content is drawn per component by the label renderer; the

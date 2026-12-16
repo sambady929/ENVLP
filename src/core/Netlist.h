@@ -137,6 +137,9 @@ struct Component {
     // round-trips through the existing component XML. These style fields are
     // ignored by the electrical model.
     int note_font_size = 14;
+    // Text justification for drawing-only objects: two characters, horizontal
+    // (l/c/r) then vertical (t/c/b), e.g. "cc" (centre/centre), "ct", "bl".
+    std::string note_align = "cc";
     bool note_bold = false;
     bool note_italic = false;
     bool note_underline = false;

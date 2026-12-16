@@ -144,7 +144,7 @@ function toWorld(px, py) {
 function toScreen(x, y) {
   return { x: x * ED.zoom + ED.pan.x, y: y * ED.zoom + ED.pan.y };
 }
-const snap = (v) => Math.round(v / 10) * 10;
+const snap = (v) => Math.round(v / 5) * 5;
 
 function resize() {
   const c = canvas();
@@ -287,8 +287,8 @@ function drawGhost(ctx) {
 
 function drawGrid(ctx, W, H) {
   if (!ED.showGrid) return;
-  const step = 10 * ED.zoom;
-  if (step < 4) return;
+  const step = 5 * ED.zoom;
+  if (step < 3) return;
   const x0 = ED.pan.x % (step * 5), y0 = ED.pan.y % (step * 5);
   ctx.fillStyle = '#d3d8e0';
   const dot = Math.max(1, Math.round(ED.zoom));
@@ -539,38 +539,30 @@ function drawComponentRef(ctx, c, x, y, align, baseline) {
   const { prefix, suffix } = splitComponentRef(c);
   const size = Math.max(6, Math.min(72, Number(c.ref_font_size) || 16));
   const subSize = Math.max(6, size * 0.7);
-  // LTspice-style designators: upright Tahoma, with only the leading letter
-  // emphasised. The numeric/name suffix stays a normal-weight subscript.
-  const boldFont = "bold " + size + "px Tahoma, 'Segoe UI', sans-serif";
+  // Upright Tahoma designators, all normal weight. The numeric/name suffix
+  // stays a normal-weight subscript.
   const normalFont = size + "px Tahoma, 'Segoe UI', sans-serif";
   const subFont = subSize + "px Tahoma, 'Segoe UI', sans-serif";
   const head = prefix || c.ref || '';
-  const first = head.charAt(0);
-  const rest = head.slice(1);
+  const rest = head; // kept as one run; retained for the width calculation
   const tail = prefix ? suffix : '';
   ctx.textAlign = 'left';
   ctx.textBaseline = baseline;
-  ctx.font = boldFont;
-  const wFirst = first ? ctx.measureText(first).width : 0;
   ctx.font = normalFont;
   const wRest = rest ? ctx.measureText(rest).width : 0;
   ctx.font = subFont;
   const wTail = tail ? ctx.measureText(tail).width : 0;
-  const total = wFirst + wRest + wTail;
+  const total = wRest + wTail;
   let start = x;
   if (align === 'center') start = x - total / 2;
   else if (align === 'right') start = x - total;
-  if (first) {
-    ctx.font = boldFont;
-    ctx.fillText(first, start, y);
-  }
   if (rest) {
     ctx.font = normalFont;
-    ctx.fillText(rest, start + wFirst, y);
+    ctx.fillText(rest, start, y);
   }
   if (tail) {
     ctx.font = subFont;
-    ctx.fillText(tail, start + wFirst + wRest, y + size * 0.22);
+    ctx.fillText(tail, start + wRest, y + size * 0.22);
   }
 }
 
@@ -622,11 +614,11 @@ function drawTextNote(ctx, c, selected) {
   ctx.restore();
 }
 
-// The port pin's circle is at local (0,-7); rotation and flips move it, but
+// The port pin's circle is at local (0,-5); rotation and flips move it, but
 // the port name itself must stay horizontal and always sit beside the circle.
 function pinCircleWorld(c) {
   const rot = (c.rot || 0) * Math.PI / 180;
-  const y = c.flip_v ? 7 : -7;
+  const y = c.flip_v ? 5 : -5;
   const x = 0;
   return {
     x: c.x + x * Math.cos(rot) - y * Math.sin(rot),
@@ -637,10 +629,10 @@ function pinCircleWorld(c) {
 function pinTextLayout(c) {
   const rot = (c.rot || 0) * Math.PI / 180;
   const circle = pinCircleWorld(c);
-  // Local stem end (0,16), in world coordinates. Put the name on the side of
+  // Local stem end (0,15), in world coordinates. Put the name on the side of
   // the circle the stem is NOT pointing towards, so a rotated pin can never
   // draw its name through its own lead.
-  const sy = c.flip_v ? -16 : 16;
+  const sy = c.flip_v ? -15 : 15;
   const stemX = c.x + 0 * Math.cos(rot) - sy * Math.sin(rot);
   const right = !(stemX > circle.x + 0.01);
   return { x: right ? circle.x + 9 : circle.x - 9, y: circle.y, right };
@@ -719,6 +711,22 @@ function drawShapeAnnotation(ctx, c, selected) {
   // The border stays fully opaque so a translucent fill does not wash it out.
   ctx.globalAlpha = 1;
   ctx.stroke();
+
+  const text = c.value || '';
+  if (text) {
+    const align = String(c.text_align || 'cc').padEnd(2, 'c');
+    const ha = align.charAt(0), va = align.charAt(1);
+    const pad = 4;
+    const x = ha === 'l' ? -w / 2 + pad : ha === 'r' ? w / 2 - pad : 0;
+    const y = va === 't' ? -h / 2 + pad : va === 'b' ? h / 2 - pad : 0;
+    ctx.save();
+    ctx.font = noteFont(c);
+    ctx.fillStyle = selected ? '#2f6fed' : (c.stroke || '#10141a');
+    ctx.textAlign = ha === 'l' ? 'left' : ha === 'r' ? 'right' : 'center';
+    ctx.textBaseline = va === 't' ? 'top' : va === 'b' ? 'bottom' : 'middle';
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  }
 }
 
 function selectedShape() {
@@ -2285,6 +2293,29 @@ function renderProps() {
         };
         makeSize('Width', 'w', c.w || 44);
         makeSize('Height', 'h', c.h || 32);
+        const text = document.createElement('input');
+        text.type = 'text';
+        text.value = c.value || '';
+        text.placeholder = 'Text';
+        text.addEventListener('change', () =>
+          docSet([{ op: 'value', ref: ref, field: 'value', text: text.value }]));
+        row('Text', text);
+        makeSize('Text size', 'font_size', c.font_size || 14);
+        const align = document.createElement('select');
+        align.innerHTML =
+          '<option value="lt">Top left</option>' +
+          '<option value="ct">Top center</option>' +
+          '<option value="rt">Top right</option>' +
+          '<option value="lc">Center left</option>' +
+          '<option value="cc">Center center</option>' +
+          '<option value="rc">Center right</option>' +
+          '<option value="lb">Bottom left</option>' +
+          '<option value="cb">Bottom center</option>' +
+          '<option value="rb">Bottom right</option>';
+        align.value = c.text_align || 'cc';
+        align.addEventListener('change', () =>
+          docSet([{ op: 'note', ref: ref, field: 'align', value: align.value }]));
+        row('Text align', align);
       } else if (c.points && c.points.length) {
         const info = document.createElement('div');
         info.className = 'status';
