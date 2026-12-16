@@ -1,4 +1,4 @@
-﻿#include "core/Analysis.h"
+#include "core/Analysis.h"
 #include "core/DcNumeric.h"
 #include "core/Eng.h"
 #include "core/LowEntropy.h"
@@ -4190,8 +4190,40 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
         // or enormous; the low-entropy small-signal form is the hand model.
         tf.prune = all_linear ? false : true;
         try {
-            CardResult tfr = analyze_tf(c, tf);
-            if (!tfr.has_transfer) return false;
+            // Some ideal transistor topologies are singular in one pruning
+            // mode and fine in another. Try the small-signal variants before
+            // giving up on the symbolic result.
+            CardResult tfr;
+            bool got = false;
+            for (int variant = 0; variant < 8 && !got; ++variant) {
+                AnalysisSpec tt = tf;
+                if (variant == 1) tt.prune = false;
+                if (variant == 2) {
+                    tt.prune = true;
+                    tt.approx_factor = false;
+                }
+                if (variant == 3) {
+                    tt.prune = false;
+                    tt.approx_factor = false;
+                }
+                if (variant == 4) tt.tech.assume_saturation = true;
+                if (variant == 5) tt.tech.dc_mode = DcMode::GmOverId;
+                if (variant == 6) {
+                    tt.tech.assume_saturation = true;
+                    tt.tech.dc_mode = DcMode::GmOverId;
+                }
+                if (variant == 7) {
+                    tt.tech.dc_mode = DcMode::GmOverId;
+                    tt.prune = false;
+                }
+                try {
+                    tfr = analyze_tf(c, tt);
+                    got = tfr.has_transfer;
+                } catch (...) {
+                    got = false;
+                }
+            }
+            if (!got) return false;
             ex ss = tfr.transfer.params.get("s");
             int nz = 0, dz = 0;
             for (const auto& f : tfr.transfer.pruned.num_factors)
@@ -4593,8 +4625,29 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                 tf.kind = AnalysisKind::TransferFunction;
                 tf.input_ref = src;
                 tf.output = s.output;
-                CardResult tfr = analyze_tf(c, tf);
-                if (tfr.has_transfer) {
+                CardResult tfr;
+                bool got = false;
+                for (int variant = 0; variant < 8 && !got; ++variant) {
+                    AnalysisSpec tt = tf;
+                    if (variant == 1) tt.prune = false;
+                    if (variant == 2) {
+                        tt.prune = true;
+                        tt.approx_factor = false;
+                    }
+                    if (variant == 3) {
+                        tt.prune = false;
+                        tt.approx_factor = false;
+                    }
+                    if (variant == 4) tt.tech.assume_saturation = true;
+                    if (variant == 5) tt.tech.dc_mode = DcMode::GmOverId;
+                    try {
+                        tfr = analyze_tf(c, tt);
+                        got = tfr.has_transfer;
+                    } catch (...) {
+                        got = false;
+                    }
+                }
+                if (got) {
                     ex s_sym = tfr.transfer.params.get("s");
                     int nz = 0, dz = 0;
                     for (const auto& f : tfr.transfer.pruned.num_factors)
@@ -4837,8 +4890,29 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                 tf.kind = AnalysisKind::TransferFunction;
                 tf.input_ref = src;
                 tf.output = s.output;
-                CardResult tfr = analyze_tf(c, tf);
-                if (tfr.has_transfer) {
+                CardResult tfr;
+                bool got = false;
+                for (int variant = 0; variant < 8 && !got; ++variant) {
+                    AnalysisSpec tt = tf;
+                    if (variant == 1) tt.prune = false;
+                    if (variant == 2) {
+                        tt.prune = true;
+                        tt.approx_factor = false;
+                    }
+                    if (variant == 3) {
+                        tt.prune = false;
+                        tt.approx_factor = false;
+                    }
+                    if (variant == 4) tt.tech.assume_saturation = true;
+                    if (variant == 5) tt.tech.dc_mode = DcMode::GmOverId;
+                    try {
+                        tfr = analyze_tf(c, tt);
+                        got = tfr.has_transfer;
+                    } catch (...) {
+                        got = false;
+                    }
+                }
+                if (got) {
                     ex s_sym = tfr.transfer.params.get("s");
                     int nz = 0, dz = 0;
                     for (const auto& f : tfr.transfer.pruned.num_factors)
