@@ -32,6 +32,11 @@ wxEND_EVENT_TABLE()
 
 namespace {
 constexpr double kGrid = 5.0;
+#ifdef __WXOSX__
+constexpr const char* kSchematicFace = "Helvetica Neue";
+#else
+constexpr const char* kSchematicFace = "Arial Narrow";
+#endif
 // Electrical hit/capture tolerance, in *screen* px (the reference keeps the
 // capture radius constant on screen, ~6-24 px, so pins stay easy to hit at any
 // zoom). Converted to document units via the current zoom.
@@ -207,7 +212,7 @@ SchematicCanvas::SchematicCanvas(wxWindow* parent, Document* doc)
     // LT's datasheet schematics use a condensed Helvetica; Arial Narrow is the
     // closest common Windows face for component refs/values and net labels.
     wxFont f = GetFont();
-    f.SetFaceName("Arial Narrow");
+    f.SetFaceName(kSchematicFace);
     if (f.IsOk()) SetFont(f);
     SetFocus();
 }
@@ -908,7 +913,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         bool is_sel = sel_ == "#label" + std::to_string(i);
         wxFont f(l.font_size, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL,
                  wxFONTWEIGHT_NORMAL);
-        f.SetFaceName("Arial Narrow");
+        f.SetFaceName(kSchematicFace);
         dc.SetFont(f);
         wxString txt = wxString::FromUTF8(l.name);
         wxSize ts = dc.GetTextExtent(txt); // logical units (DC is scaled)
@@ -1005,7 +1010,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         doc_circle(anchor, 5, theme::accent, false);
         wxFont saved = dc.GetFont();
         wxFont f(9, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD);
-        f.SetFaceName("Arial Narrow");
+        f.SetFaceName(kSchematicFace);
         dc.SetFont(f);
         wxString txt = wxString::FromUTF8(label_queue_.front());
         wxSize ts = dc.GetTextExtent(txt);
@@ -1047,7 +1052,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         wxFont old = dc.GetFont();
         wxFont f(11, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL,
                  wxFONTWEIGHT_BOLD);
-        f.SetFaceName("Tahoma");
+        f.SetFaceName(kSchematicFace);
         dc.SetFont(f);
         wxString txt = wxString::FromUTF8(hover_net_);
         wxSize ts = dc.GetTextExtent(txt);
