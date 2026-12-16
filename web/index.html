@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ENVLP — symbolic circuit analyser</title>
-<link rel="stylesheet" href="style.css?v=160">
+<link rel="stylesheet" href="style.css?v=161">
 <script>
   // Must be set *before* the MathJax bundle loads: the bundle augments this
   // object at startup, and assigning it afterwards replaces MathJax's own.
@@ -104,6 +104,7 @@
         <div class="row">
           <label for="plot-mode">plot</label>
           <select id="plot-mode">
+            <option value="time">Transient</option>
             <option value="bode">Bode</option>
             <option value="nyquist">Nyquist</option>
             <option value="nichols">Nichols</option>
@@ -476,9 +477,9 @@
   </div>
 </dialog>
 
-<script src="envlp.js?v=160"></script>
-<script src="editor.js?v=160"></script>
-<script src="app.js?v=160"></script>
+<script src="envlp.js?v=161"></script>
+<script src="editor.js?v=161"></script>
+<script src="app.js?v=161"></script>
 </body>
 </html>
 

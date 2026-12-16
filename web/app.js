@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '160';
+const BUILD = '161';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -91,6 +91,13 @@ function applyKind() {
   document.querySelectorAll('#dcbox [data-mode]').forEach((el) => {
     el.hidden = el.getAttribute('data-mode') !== mode;
   });
+  const pm = $('plot-mode');
+  if (pm) {
+    const transient = k === 'Transient';
+    pm.disabled = transient;
+    if (transient) pm.value = 'time';
+    else if (pm.value === 'time') pm.value = 'bode';
+  }
 }
 $('dc_mode').addEventListener('change', applyKind);
 
@@ -167,6 +174,13 @@ window.runAnalysis = run;
 
 /* ---------------------------------------------------------- the results --- */
 function render(res) {
+  const isTime = !!(res.plot && res.plot.type === 'time');
+  const pm = $('plot-mode');
+  if (pm) {
+    pm.disabled = isTime;
+    if (isTime) pm.value = 'time';
+    else if (pm.value === 'time') pm.value = 'bode';
+  }
   $('report').textContent = res.report || res.summary || '';
 
   const math = $('math');
@@ -213,8 +227,8 @@ function figureForTime(s) {
     layout: {
       title: { text: s.label + ' vs time' },
       showlegend: false,
-      xaxis: { title: { text: 'time [s]' } },
-      yaxis: { title: { text: s.label } },
+      xaxis: { title: { text: 'time [s]' }, type: 'linear' },
+      yaxis: { title: { text: s.label }, type: 'linear' },
       margin: { l: 70, r: 20, t: 40, b: 45 },
     },
   };
@@ -400,6 +414,7 @@ function figureFor(mode, s) {
 // race the first one's newPlot/react, and so a "no plot" message is applied
 // after any graph that was still being drawn.
 let plotQueue = Promise.resolve();
+let lastPlotWasTime = null;
 
 function drawPlot() {
   const s = currentSeries();
@@ -416,7 +431,16 @@ function drawPlot() {
   }
 
   const fig = s.time ? figureForTime(s) : figureFor($('plot-mode').value, s);
+  const wasTime = lastPlotWasTime;
+  lastPlotWasTime = !!s.time;
   plotQueue = plotQueue.then(() => {
+    // Bode and time-domain plots have different axes and trace counts. A
+    // react() from one to the other can leave the old axes/traces behind, so
+    // switch modes with a clean Plotly node.
+    if (wasTime !== null && wasTime !== !!s.time) {
+      if (window.Plotly) { try { Plotly.purge(el); } catch (e) { /* no graph */ } }
+      el.innerHTML = '';
+    }
     // react() updates the graph in place and needs its existing DOM. Only a
     // fresh plot may clear the container; clearing it before react() is what
     // left the pane blank on every run after the first.
