@@ -4047,10 +4047,150 @@ TransientOperatingPoint transient_symbolic_operating_point(
     return out;
 }
 
+// A linear circuit driven by a sine is a hand-analysis problem: assume the
+// sine has been running forever and report the phase-shifted steady-state
+// output. There is no startup exponential because the reactive state is
+// initialised to the AC phasor at t=0.
+bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
+                               CardResult& cr) {
+    for (const auto& cc : c.comps) {
+        switch (cc.kind) {
+            case Kind::R:
+            case Kind::C:
+            case Kind::L:
+            case Kind::V:
+            case Kind::I:
+            case Kind::GND:
+            case Kind::VDD:
+                break;
+            default:
+                return false;
+        }
+    }
+
+    struct Term {
+        const Component* source;
+        SourceSine sine;
+        double mag = 0.0, phase = 0.0, h0 = 0.0;
+    };
+    std::vector<Term> terms;
+    for (const auto& cc : c.comps) {
+        if (cc.kind != Kind::V && cc.kind != Kind::I) continue;
+        SourceSine sn = transient_sine_info(cc);
+        if (!sn.is_sine || !(sn.freq > 0.0)) continue;
+        AnalysisSpec tf = s;
+        tf.kind = AnalysisKind::TransferFunction;
+        tf.input_ref = cc.ref;
+        tf.output = s.output;
+        tf.prune = false;
+        try {
+            CardResult tfr = analyze_tf(c, tf);
+            if (!tfr.has_transfer) return false;
+            const double w = 2.0 * M_PI * sn.freq;
+            const double db = syms::mag_db_at(tfr.transfer, w);
+            const double ph = syms::phase_deg_at(tfr.transfer, w);
+            if (!std::isfinite(db) || !std::isfinite(ph)) return false;
+            double h0 = 0.0;
+            try {
+                const double db0 = syms::mag_db_at(tfr.transfer, 0.0);
+                if (std::isfinite(db0)) h0 = std::pow(10.0, db0 / 20.0);
+            } catch (...) {
+                h0 = 0.0;
+            }
+            terms.push_back({&cc, sn, std::pow(10.0, db / 20.0),
+                             ph * M_PI / 180.0, h0});
+        } catch (...) {
+            return false;
+        }
+    }
+    if (terms.empty()) return false;
+
+    double h = s.t_step;
+    for (const auto& t : terms) h = std::min(h, 1.0 / (40.0 * t.sine.freq));
+    if (!(h > 0.0)) h = 1e-9;
+    const long steps = long(std::ceil(s.t_stop / h - 1e-12));
+    if (steps < 0 || steps > 200000) return false;
+
+    cr.kind = AnalysisKind::Transient;
+    cr.title = "Transient (steady-state sine)";
+    cr.has_time = true;
+    cr.time_label = s.output;
+    cr.text = s.output + " steady-state sine";
+
+    std::string eq = s.output + "(t) = ";
+    std::string tex = "\\mathrm{" + s.output + "}(t) = ";
+    bool first = true;
+    for (const auto& t : terms) {
+        const double amp = t.sine.amplitude * t.mag;
+        const double dc = t.sine.offset * t.h0;
+        const double w = 2.0 * M_PI * t.sine.freq;
+        if (std::fabs(dc) > 1e-18) {
+            if (!first) eq += " + ";
+            if (!first) tex += " + ";
+            eq += eng::format_eng(dc, 6);
+            tex += eng::format_eng(dc, 6);
+            first = false;
+        }
+        if (amp != 0.0) {
+            const std::string ph =
+                eng::format_eng(t.phase, 6);
+            const std::string wstr = eng::format_eng(w, 6);
+            if (!first) { eq += " + "; tex += " + "; }
+            eq += eng::format_eng(amp, 6) + "*sin(" + wstr + "*t";
+            tex += eng::format_eng(amp, 6) + "\\sin(" + wstr + "t";
+            if (t.phase >= 0.0) { eq += " + " + ph; tex += " + " + ph; }
+            else { eq += " - " + ph.substr(1); tex += " - " + ph.substr(1); }
+            eq += ")";
+            tex += ")";
+            first = false;
+        }
+    }
+    if (first) {
+        eq += "0";
+        tex += "0";
+    }
+    cr.latex = tex;
+    cr.latex_report = "\\text{Steady-state sine response}\\quad " + tex + "\n";
+    cr.report =
+        "Transient analysis -- steady-state sine (linear circuit)\n"
+        "The input is assumed to have been running for a long time; the\n"
+        "startup exponential is intentionally omitted.\n";
+    cr.report += "f = " + eng::format_eng(terms.front().sine.freq, 6) +
+                 " Hz\n";
+    for (const auto& t : terms) {
+        cr.report += "  " + t.source->ref + ": |H| = " +
+                     eng::format_eng(t.mag, 6) + ", phase = " +
+                     eng::format_eng(t.phase * 180.0 / M_PI, 6) + " deg\n";
+        cr.values.push_back({"|H(" + t.source->ref + ")|",
+                             eng::format_eng(t.mag, 6)});
+        cr.values.push_back({"phase(" + t.source->ref + ")",
+                             eng::format_eng(t.phase * 180.0 / M_PI, 6) +
+                                 " deg"});
+    }
+    cr.report += "\n" + eq + "\n";
+    for (long k = 0; k <= steps; ++k) {
+        const double time = std::min(s.t_stop, double(k) * h);
+        double y = 0.0;
+        for (const auto& t : terms) {
+            const double w = 2.0 * M_PI * t.sine.freq;
+            const double u = time;
+            y += t.sine.offset * t.h0;
+            y += t.sine.amplitude * t.mag *
+                 std::sin(w * u + t.phase);
+        }
+        cr.time.push_back(time);
+        cr.time_values.push_back(y);
+    }
+    cr.summary = s.output + " steady-state sine";
+    return true;
+}
+
 CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
     CardResult cr;
     cr.kind = AnalysisKind::Transient;
     cr.title = "Transient";
+
+    if (analyze_sine_steady_state(c, s, cr)) return cr;
 
     MosModel nm, pm;
     nm.level = 1;
