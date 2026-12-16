@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '170';
+const BUILD = '172';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -464,12 +464,60 @@ window.addEventListener('resize', () => {
 });
 
 /* ----------------------------------------------------------- the exports --- */
-function downloadDataURL(name, url) {
+function blobFromDataURL(url) {
+  const comma = url.indexOf(',');
+  const mime = comma > 5 ? url.slice(5, comma) : 'application/octet-stream';
+  const binary = atob(url.slice(comma + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+async function saveBlob(name, blob, mime, ext) {
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: name,
+        types: [{
+          description: 'Schematic image',
+          accept: { [mime]: ['.' + ext] },
+        }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      // Fall through to the download path if the picker is unavailable.
+    }
+  }
+  const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
+  a.href = objectUrl;
   a.download = name;
+  document.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+}
+
+function downloadDataURL(name, url) {
+  // Convert to a Blob URL instead of handing a data: URL to the download
+  // attribute -- some browsers open or silently ignore that form.
+  const comma = url.indexOf(',');
+  const mime = comma > 5 ? url.slice(5, comma) : 'application/octet-stream';
+  const binary = atob(url.slice(comma + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
+  const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
 }
 
 function captureSchematicFrame() {
@@ -544,18 +592,20 @@ function captureSchematicFrame() {
   return { png, jpg, w, h };
 }
 
-function exportSchematic(format) {
+async function exportSchematic(format) {
   const shot = captureSchematicFrame();
   if (!shot) {
     setStatus('nothing to export', true);
     return;
   }
   if (format === 'png') {
-    downloadDataURL('schematic.png', shot.png);
+    await saveBlob('schematic.png', blobFromDataURL(shot.png),
+                   'image/png', 'png');
     return;
   }
   if (format === 'jpg' || format === 'jpeg') {
-    downloadDataURL('schematic.jpg', shot.jpg);
+    await saveBlob('schematic.jpg', blobFromDataURL(shot.jpg),
+                   'image/jpeg', 'jpg');
     return;
   }
   // Standalone SVG with the auto-framed schematic rendered into it.
@@ -565,7 +615,9 @@ function exportSchematic(format) {
     shot.h + '">' +
     '<image width="' + shot.w + '" height="' + shot.h +
     '" href="' + shot.png + '"/></svg>\n';
-  download('schematic.svg', svg, 'image/svg+xml');
+  await saveBlob('schematic.svg',
+                 new Blob([svg], { type: 'image/svg+xml' }),
+                 'image/svg+xml', 'svg');
 }
 
 function addLatexToCanvas() {
@@ -596,10 +648,13 @@ function addLatexToCanvas() {
 function download(name, text, mime) {
   const blob = new Blob([text], { type: mime || 'text/plain' });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  a.href = url;
   a.download = name;
+  document.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function pyNum(text) {
