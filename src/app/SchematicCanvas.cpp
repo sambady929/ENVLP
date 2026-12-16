@@ -204,10 +204,10 @@ SchematicCanvas::SchematicCanvas(wxWindow* parent, Document* doc)
       doc_(doc) {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     SetBackgroundColour(theme::canvas_bg);
-    // LTspice's schematic editor uses Tahoma; use the same face for component
-    // refs/values and net labels when the platform has it.
+    // LT's datasheet schematics use a condensed Helvetica; Arial Narrow is the
+    // closest common Windows face for component refs/values and net labels.
     wxFont f = GetFont();
-    f.SetFaceName("Tahoma");
+    f.SetFaceName("Arial Narrow");
     if (f.IsOk()) SetFont(f);
     SetFocus();
 }
@@ -878,7 +878,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
     // into the middle of another must read as a real connection)
     for (const auto& j : junction_pts()) {
         if (!on_screen(j.first, j.second, 20)) continue;
-        doc_circle(j, theme::kJunctionRadius, theme::ink, true);
+        doc_circle(j, theme::kJunctionRadius, theme::junction_ink, true);
     }
 
     // wire in progress: the current (uncommitted) segment, from the last
@@ -908,7 +908,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         bool is_sel = sel_ == "#label" + std::to_string(i);
         wxFont f(l.font_size, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL,
                  wxFONTWEIGHT_NORMAL);
-        f.SetFaceName("Tahoma");
+        f.SetFaceName("Arial Narrow");
         dc.SetFont(f);
         wxString txt = wxString::FromUTF8(l.name);
         wxSize ts = dc.GetTextExtent(txt); // logical units (DC is scaled)
@@ -1005,7 +1005,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         doc_circle(anchor, 5, theme::accent, false);
         wxFont saved = dc.GetFont();
         wxFont f(9, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD);
-        f.SetFaceName("Tahoma");
+        f.SetFaceName("Arial Narrow");
         dc.SetFont(f);
         wxString txt = wxString::FromUTF8(label_queue_.front());
         wxSize ts = dc.GetTextExtent(txt);

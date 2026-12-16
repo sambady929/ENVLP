@@ -84,7 +84,7 @@ void draw_shape_text(wxDC& dc, const syms::Component& c, const Placement& pl,
     f.SetPointSize(std::max(6, std::min(72, c.note_font_size)));
     f.SetWeight(c.note_bold ? wxFONTWEIGHT_BOLD : wxFONTWEIGHT_NORMAL);
     f.SetStyle(c.note_italic ? wxFONTSTYLE_ITALIC : wxFONTSTYLE_NORMAL);
-    f.SetFaceName("Tahoma");
+    f.SetFaceName("Arial Narrow");
     dc.SetFont(f);
     dc.SetTextForeground(ink);
     const wxSize ts = dc.GetTextExtent(text);
@@ -229,7 +229,7 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         f.SetPointSize(int(fs));
         f.SetStyle(wxFONTSTYLE_NORMAL);
         f.SetWeight(wxFONTWEIGHT_NORMAL);
-        f.SetFaceName("Tahoma");
+        f.SetFaceName("Arial Narrow");
         dc.SetFont(f);
         const wxString text = "VDD";
         const wxSize ts = dc.GetTextExtent(text);
@@ -253,7 +253,7 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     ref_font.SetPointSize(int(fs));
     ref_font.SetStyle(wxFONTSTYLE_NORMAL);
     ref_font.SetWeight(wxFONTWEIGHT_NORMAL);
-    ref_font.SetFaceName("Tahoma");
+    ref_font.SetFaceName("Arial Narrow");
     dc.SetFont(ref_font);
     dc.SetTextForeground(kRefInk);
     wxString ref_text = wxString::FromUTF8(c.ref);
