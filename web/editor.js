@@ -1387,11 +1387,14 @@ function bindCanvas() {
         if (ED.selection.has(comp.ref)) ED.selection.delete(comp.ref);
         else ED.selection.add(comp.ref);
       } else if (!ED.selection.has(comp.ref)) {
+        // Replacing the selection drops the wires that belonged to the old
+        // group. Clicking a component that is *already* selected keeps them,
+        // which is what makes a marquee-selected circuit move as one unit.
         ED.selection.clear();
         ED.selection.add(comp.ref);
+        ED.wireSel.clear();
       }
       ED.selWire = -1; ED.selSeg = -1;
-      ED.wireSel.clear();
       ED.drag = {
         mode: 'move', sx: w.x, sy: w.y,        origin: new Map(Array.from(ED.selection).map((r) => {
           const cc = (ED.doc.components || []).find((x) => x.ref === r);
@@ -1406,6 +1409,22 @@ function bindCanvas() {
     }
     const wh = hitWireSeg(w);
     if (wh) {
+      // A wire that is part of a marquee selection moves with the group. Only
+      // a wire clicked outside the current selection starts a segment drag.
+      if (ED.wireSel.has(wh.wire) &&
+          (ED.selection.size > 0 || ED.wireSel.size > 1)) {
+        ED.drag = {
+          mode: 'move', sx: w.x, sy: w.y,
+          origin: new Map(Array.from(ED.selection).map((r) => {
+            const cc = (ED.doc.components || []).find((x) => x.ref === r);
+            return [r, { x: cc.x, y: cc.y }];
+          })),
+          moved: false,
+        };
+        docSet([{ op: 'begin' }]);
+        afterChange();
+        return;
+      }
       ED.selection.clear();
       ED.wireSel.clear();
       ED.selWire = wh.wire;
@@ -1487,7 +1506,8 @@ function bindCanvas() {
         ED.drag.lastDx = dx;
         ED.drag.lastDy = dy;
         for (const wi of ED.wireSel)
-          ops.push({ op: 'move_wire', wire: wi, seg: -1, dx: ddx, dy: ddy });
+          ops.push({ op: 'move_wire', wire: wi, seg: -1, dx: ddx, dy: ddy,
+                     move_pins: true });
       }
       docSet(ops);
       return;

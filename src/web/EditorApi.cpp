@@ -920,6 +920,30 @@ const char* envlp_doc_set(const char* ops_json) {
             }
             const bool a_pin = (w.a.kind == envlp::WireEnd::Kind::Pin);
             const bool b_pin = (w.b.kind == envlp::WireEnd::Kind::Pin);
+            // Whole-wire translation for a group move. Pin-bound ends stay on
+            // their components (their move already snapped them there); the
+            // authored bends and any free end translate with the group. This
+            // avoids the segment-drag behaviour of inserting a jog at a pin.
+            if (!segment && getb(o, "move_pins", false)) {
+                // Translate the authored bends, not the generated corners that
+                // a previous sync may have inserted. Pin ends stay on their
+                // components; free ends translate with the group.
+                for (auto& wp : w.waypoints) {
+                    wp.first += dx;
+                    wp.second += dy;
+                }
+                if (!a_pin && !w.pts.empty()) {
+                    w.pts.front().first += dx;
+                    w.pts.front().second += dy;
+                }
+                if (!b_pin && !w.pts.empty()) {
+                    w.pts.back().first += dx;
+                    w.pts.back().second += dy;
+                }
+                g_doc.sync_label_anchors();
+                g_doc.dirty = true;
+                continue;
+            }
             const std::vector<envlp::Pt> backup = w.pts;
             std::vector<envlp::Pt> nw;
             nw.reserve(backup.size() + 2);
