@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '168';
+const BUILD = '170';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -511,17 +511,29 @@ function captureSchematicFrame() {
   ED.selection.clear();
   ED.tool = 'select';
 
-  const r = c.parentElement.getBoundingClientRect();
-  const pad = 55;
-  ED.zoom = Math.max(0.2, Math.min(3, Math.min(
-    (r.width - 2 * pad) / (x1 - x0 + 1),
-    (r.height - 2 * pad) / (y1 - y0 + 1))));
-  ED.pan.x = (r.width - (x0 + x1) * ED.zoom) / 2;
-  ED.pan.y = (r.height - (y0 + y1) * ED.zoom) / 2;
+  // Render into an offscreen target whose dimensions follow the circuit's own
+  // aspect ratio. This avoids the wide/high letterbox margins of the visible
+  // canvas and gives small schematics a useful pixel size.
+  const worldW = Math.max(1, x1 - x0);
+  const worldH = Math.max(1, y1 - y0);
+  const worldPad = 28;
+  const scale = Math.max(0.5, Math.min(8,
+    Math.max(700, Math.min(1400,
+      Math.max(worldW, worldH) * 4)) /
+      Math.max(worldW + 2 * worldPad, worldH + 2 * worldPad)));
+  const target = document.createElement('canvas');
+  target.width = Math.max(1, Math.ceil((worldW + 2 * worldPad) * scale));
+  target.height = Math.max(1, Math.ceil((worldH + 2 * worldPad) * scale));
+  ED.renderTarget = target;
+  ED.zoom = scale;
+  ED.pan.x = (target.width - (x0 + x1) * scale) / 2;
+  ED.pan.y = (target.height - (y0 + y1) * scale) / 2;
   draw();
-  const png = c.toDataURL('image/png');
-  const jpg = c.toDataURL('image/jpeg', 0.92);
+  const png = target.toDataURL('image/png');
+  const jpg = target.toDataURL('image/jpeg', 0.92);
+  const w = target.width, h = target.height;
 
+  ED.renderTarget = null;
   ED.exportMode = false;
   ED.showGrid = oldGrid;
   ED.zoom = oldZoom;
@@ -529,7 +541,7 @@ function captureSchematicFrame() {
   ED.selection = oldSelection;
   ED.tool = oldTool;
   draw();
-  return { png, jpg, w: c.width, h: c.height };
+  return { png, jpg, w, h };
 }
 
 function exportSchematic(format) {
