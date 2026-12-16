@@ -4789,89 +4789,61 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                                     tau_text(tau2) + " s, K1 = " + pretty(k1) +
                                     ", K2 = " + pretty(k2);
                             } else if (disc_v < 0.0) {
-                                // Underdamped pair: peaking stages (the
-                                // cherry-hooper example is the canonical one)
-                                // need cosine/sine, not a growing exponential.
-                                auto num = [&](const ex& x, double& v) {
-                                    try {
-                                        v = syms::eval_complex(
-                                                x, tfr.transfer.params, 0.0)
-                                                .real();
-                                        return std::isfinite(v);
-                                    } catch (...) {
-                                        return false;
-                                    }
-                                };
-                                double A0 = 0, A1 = 0, A2 = 0, B1 = 0, B2 = 0;
-                                if (!num(a0, A0) || !num(a1, A1) ||
-                                    !num(a2, A2) || !num(b1, B1) ||
-                                    !num(b2, B2))
-                                    throw std::runtime_error(
-                                        "complex step coefficients "
-                                        "unavailable");
-                                const std::complex<double> pole(
-                                    -B1 / (2.0 * B2),
-                                    std::sqrt(-disc_v) / (2.0 * B2));
-                                const std::complex<double> N =
-                                    A0 + A1 * pole + A2 * pole * pole;
-                                const std::complex<double> Dprime =
-                                    B1 + 2.0 * B2 * pole;
-                                const std::complex<double> C =
-                                    N / (pole * Dprime);
-                                const double alpha = pole.real();
-                                const double wd = pole.imag();
-                                const double ac = 2.0 * C.real();
-                                const double bs = -2.0 * C.imag();
-                                const std::string decay =
-                                    alpha < 0.0
-                                        ? "exp(-t/" +
-                                              eng::format_si(-1.0 / alpha, 6) +
-                                              ")"
-                                        : "exp(" +
-                                              eng::format_si(alpha, 6) + "*t)";
-                                const std::string decay_tex =
-                                    alpha < 0.0
-                                        ? "e^{-t/" +
-                                              eng::format_si(-1.0 / alpha, 6) +
-                                              "}"
-                                        : "e^{" + eng::format_si(alpha, 6) +
-                                              "t}";
-                                std::string body = eng::format_si(A0, 6);
-                                std::string body_tex = eng::format_si(A0, 6);
-                                auto add = [&](double v, const std::string& term,
-                                               const std::string& term_tex) {
-                                    if (std::fabs(v) < 1e-18) return;
-                                    const std::string sign =
-                                        v >= 0.0 ? " + " : " - ";
-                                    body += sign +
-                                            eng::format_si(std::fabs(v), 6) +
-                                            "*" + term;
-                                    body_tex += sign +
-                                                eng::format_si(std::fabs(v), 6) +
-                                                term_tex;
-                                };
-                                const std::string wtxt =
-                                    eng::format_si(wd, 6);
-                                add(ac, decay + "*cos(" + wtxt + "*t)",
-                                    decay_tex + "\\cos(" + wtxt + "t)");
-                                add(bs, decay + "*sin(" + wtxt + "*t)",
-                                    decay_tex + "\\sin(" + wtxt + "t)");
-                                if (std::fabs(step_amp - 1.0) > 1e-12) {
+                                // Underdamped pair: keep the coefficients
+                                // symbolic. A numeric underdamped RLC step
+                                // formula is not a hand equation.
+                                ex alpha = (-b1 / (2 * b2)).normal();
+                                ex wd = (GiNaC::sqrt(4 * b2 - b1 * b1) /
+                                         (2 * b2))
+                                            .normal();
+                                if (!alpha.is_zero()) {
+                                    ex nre = a0 + a1 * alpha +
+                                             a2 * (alpha * alpha - wd * wd);
+                                    ex nim = a1 * wd + 2 * a2 * alpha * wd;
+                                    ex dre = b1 + 2 * b2 * alpha;
+                                    ex dim = 2 * b2 * wd;
+                                    ex dre2 = alpha * dre - wd * dim;
+                                    ex dim2 = alpha * dim + wd * dre;
+                                    ex den2 = dre2 * dre2 + dim2 * dim2;
+                                    ex kc = (2 * (nre * dre2 + nim * dim2) /
+                                             den2)
+                                                .normal();
+                                    ex ks = (-2 * (nim * dre2 - nre * dim2) /
+                                             den2)
+                                                .normal();
+                                    ex tau = (-1 / alpha).normal();
                                     const std::string amp_txt =
                                         eng::format_eng(step_amp, 4);
-                                    body = amp_txt + "*(" + body + ")";
-                                    body_tex = to_latex(ex(step_amp)) +
-                                               "\\left(" + body_tex +
-                                               "\\right)";
+                                    std::string body =
+                                        pretty(a0) +
+                                        " + exp(-t/tau)*(Kc*cos(omega_d*t) + "
+                                        "Ks*sin(omega_d*t))";
+                                    std::string body_tex =
+                                        to_latex(a0) +
+                                        " + e^{-t/\\tau}\\left(K_c\\cos("
+                                        "\\omega_d t)+K_s\\sin(\\omega_d "
+                                        "t)\\right)";
+                                    if (std::fabs(step_amp - 1.0) > 1e-12) {
+                                        body = amp_txt + "*(" + body + ")";
+                                        body_tex = to_latex(ex(step_amp)) +
+                                                   "\\left(" + body_tex +
+                                                   "\\right)";
+                                    }
+                                    eq_text = label + "(t) = " + body;
+                                    eq_latex = label + "(t) = " + body_tex +
+                                               "\\quad \\tau=" +
+                                               to_latex(tau) +
+                                               ",\\;\\omega_d=" +
+                                               to_latex(wd) + ",\\;K_c=" +
+                                               to_latex(kc) + ",\\;K_s=" +
+                                               to_latex(ks);
+                                    eq_note =
+                                        "second-order complex-pole response; "
+                                        "tau = " +
+                                        pretty(tau) + " s, omega_d = " +
+                                        pretty(wd) + " rad/s, Kc = " +
+                                        pretty(kc) + ", Ks = " + pretty(ks);
                                 }
-                                eq_text = label + "(t) = " + body;
-                                eq_latex = label + "(t) = " + body_tex;
-                                eq_note =
-                                    "second-order complex-pole response; "
-                                    "alpha = " +
-                                    eng::format_si(alpha, 6) +
-                                    " 1/s, omega_d = " +
-                                    eng::format_si(wd, 6) + " rad/s";
                             }
                         }
                     }
