@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '165';
+const BUILD = '166';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -464,6 +464,66 @@ window.addEventListener('resize', () => {
 });
 
 /* ----------------------------------------------------------- the exports --- */
+function downloadDataURL(name, url) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportSchematic(format) {
+  const c = canvas();
+  if (!c || !c.width || !c.height) {
+    setStatus('nothing to export', true);
+    return;
+  }
+  const png = c.toDataURL('image/png');
+  if (format === 'png') {
+    downloadDataURL('schematic.png', png);
+    return;
+  }
+  if (format === 'jpg' || format === 'jpeg') {
+    downloadDataURL('schematic.jpg', c.toDataURL('image/jpeg', 0.92));
+    return;
+  }
+  // SVG wrapper with the rendered frame embedded as an image. This keeps the
+  // exact canvas pixels (including MathJax-rendered labels) and opens in every
+  // vector/illustration tool as a valid standalone SVG.
+  const w = c.width, h = c.height;
+  const svg = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + w +
+    '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+    '<image width="' + w + '" height="' + h +
+    '" href="' + png + '"/></svg>\n';
+  download('schematic.svg', svg, 'image/svg+xml');
+}
+
+function addLatexToCanvas() {
+  const tex = last && last.latex ? last.latex.trim() : '';
+  if (!tex) {
+    setStatus('run an analysis first', true);
+    return;
+  }
+  const comps = (ED.doc.components || []).filter((c) => !c.note);
+  if (!comps.length) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const c of comps) {
+    if (!c.bbox) continue;
+    x0 = Math.min(x0, c.bbox[0]); y0 = Math.min(y0, c.bbox[1]);
+    x1 = Math.max(x1, c.bbox[2]); y1 = Math.max(y1, c.bbox[3]);
+  }
+  if (!isFinite(x0)) return;
+  const x = Math.ceil((x1 + 70) / 5) * 5;
+  const y = Math.round(((y0 + y1) / 2) / 5) * 5;
+  docSet([{
+    op: 'add', kind: 'ATEXT', x: x, y: y,
+    value: '$' + tex + '$', font_size: 16, text_align: 'lc',
+  }]);
+  setTimeout(frameAll, 30);
+  setStatus('LaTeX added to the schematic');
+}
+
 function download(name, text, mime) {
   const blob = new Blob([text], { type: mime || 'text/plain' });
   const a = document.createElement('a');
@@ -810,6 +870,10 @@ function bindPanel() {
   $('copy-latex').addEventListener('click', () => {
     const l = last ? ((last.latex_report || '') + '\n' + (last.latex || '')).trim() : '';
     copyToClipboard(l || $('report').textContent, 'LaTeX copied');
+  });
+  $('add-latex').addEventListener('click', addLatexToCanvas);
+  $('btn-export').addEventListener('click', () => {
+    exportSchematic(($('export-format') && $('export-format').value) || 'svg');
   });
   $('clear-results').addEventListener('click', () => {
     last = null;

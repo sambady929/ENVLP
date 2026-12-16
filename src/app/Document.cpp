@@ -2410,6 +2410,9 @@ std::string Document::serialize() const {
         if (c.label_dx != 0.0 || c.label_dy != 0.0)
             o << " label-dx=\"" << fmt_num(c.label_dx)
               << "\" label-dy=\"" << fmt_num(c.label_dy) << "\"";
+        if (c.value_dx != 0.0 || c.value_dy != 0.0)
+            o << " value-dx=\"" << fmt_num(c.value_dx)
+              << "\" value-dy=\"" << fmt_num(c.value_dy) << "\"";
         if (!c.poly_coeffs.empty()) {
             o << " poly=\"";
             for (size_t pi = 0; pi < c.poly_coeffs.size(); ++pi) {
@@ -2643,6 +2646,8 @@ std::string Document::serialize_legacy() const {
         }
         if (c.label_dx != 0.0 || c.label_dy != 0.0)
             o << " label=" << c.label_dx << "," << c.label_dy;
+        if (c.value_dx != 0.0 || c.value_dy != 0.0)
+            o << " valuepos=" << c.value_dx << "," << c.value_dy;
         // Mirror copies carry "mirror=<unit> mult=<m>" after the links.
         if (!c.mirror_ref.empty())
             o << " mirror=" << c.mirror_ref << " mult=" << c.mirror_num()
@@ -2827,6 +2832,8 @@ bool deserialize_xml(Document& d, const XmlNode& root, std::string& err) {
             c.ref_font_size = int(node_num(x, "ref-font-size", 16.0));
             c.label_dx = node_num(x, "label-dx", 0.0);
             c.label_dy = node_num(x, "label-dy", 0.0);
+            c.value_dx = node_num(x, "value-dx", 0.0);
+            c.value_dy = node_num(x, "value-dy", 0.0);
             c.note_arrow_start =
                 parse_bool(x.attr("arrow-start", "false"), false);
             c.note_arrow_end = parse_bool(x.attr("arrow-end", "true"), true);
@@ -3820,6 +3827,12 @@ bool Document::deserialize_legacy(const std::string& data, std::string& err) {
                     if (std::sscanf(extra.c_str() + 6, "%lf,%lf", &lx, &ly) == 2) {
                         c.label_dx = lx;
                         c.label_dy = ly;
+                    }
+                } else if (extra.rfind("valuepos=", 0) == 0) {
+                    double vx = 0.0, vy = 0.0;
+                    if (std::sscanf(extra.c_str() + 9, "%lf,%lf", &vx, &vy) == 2) {
+                        c.value_dx = vx;
+                        c.value_dy = vy;
                     }
                 } else if (extra == "show-value=1") {
                     c.show_value = true;

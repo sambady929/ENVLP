@@ -225,13 +225,6 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // the drain/source leads. The full bbox is dominated by those long pins,
     // which pushed the name well above the device.
     if (three_pin) symbol_body_bbox(c, pl, bx0, by0, bx1, by1, 0.5);
-    // A user-dragged label offset moves the annotation block only. The body
-    // and every pin stay exactly where they are.
-    bx0 += c.label_dx;
-    bx1 += c.label_dx;
-    by0 += c.label_dy;
-    by1 += c.label_dy;
-
     if (c.kind == Kind::VDD) {
         // A supply rail always reads just "VDD" above the glyph. Its voltage
         // is a DC-analysis setting, not a per-symbol value, so nothing is
@@ -248,7 +241,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         double cx = (bx0 + bx1) / 2.0;
         dc.SetTextForeground(kRefInk);
         if (c.show_ref)
-            dc.DrawText(text, wxPoint(int(cx - ts.x / 2.0), int(by0 - ts.y)));
+            dc.DrawText(text, wxPoint(int(cx - ts.x / 2.0 + c.label_dx),
+                                      int(by0 - ts.y + c.label_dy)));
         dc.SetTextForeground(kRefInk);
         dc.SetFont(base);
         return;
@@ -274,7 +268,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     const int ref_h = ref_ts.y;
     auto draw_ref = [&](int x, int y) {
         dc.SetFont(ref_font);
-        dc.DrawText(ref_text, wxPoint(x, y));
+        dc.DrawText(ref_text, wxPoint(int(x + c.label_dx),
+                                      int(y + c.label_dy)));
     };
     double lh = ref_h;
 
@@ -362,7 +357,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
             dc.SetTextForeground(kValInk);
             wxSize vs = dc.GetTextExtent(val_text);
             double vy = by1 + val_gap;
-            dc.DrawText(val_text, wxPoint(int(cx - vs.x / 2.0), int(vy)));
+            dc.DrawText(val_text, wxPoint(int(cx - vs.x / 2.0 + c.value_dx),
+                                          int(vy + c.value_dy)));
             marker_x = cx + vs.x / 2.0 + 2.0;
             marker_y = vy;
             dc.SetTextForeground(kRefInk);
@@ -398,7 +394,9 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
             dc.SetTextForeground(kValInk);
             wxSize vs = dc.GetTextExtent(val_text);
             const double vx = left_labels ? (bx0 - gap - vs.x) : tx;
-            dc.DrawText(val_text, wxPoint(int(vx), int(stack_y + lh)));
+            dc.DrawText(val_text,
+                        wxPoint(int(vx + c.value_dx),
+                                int(stack_y + lh + c.value_dy)));
             dc.SetTextForeground(kRefInk);
         }
         marker_x = tx;

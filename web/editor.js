@@ -30,7 +30,8 @@ const ED = {
   placeFlipH: false,
   placeFlipV: false,
   selection: new Set(), // selected component refs
-  refBoxes: new Map(),  // component ref -> last drawn label box (world units)
+  refBoxes: new Map(),  // component ref -> last drawn name box (world units)
+  valBoxes: new Map(),  // component ref -> last drawn value box (world units)
   wireSel: new Set(),   // selected wire indices (a marquee takes them all)
   selWire: -1,          // the wire under the cursor / last clicked
   selSeg: -1,           // the segment of that wire (a wire drag moves it)
@@ -189,6 +190,7 @@ function draw() {
 
   const doc = ED.doc || { components: [], wires: [], labels: [] };
   ED.refBoxes.clear();
+  ED.valBoxes.clear();
   drawComponents(ctx, doc, 'background');
   drawWires(ctx, doc);
   drawComponents(ctx, doc, 'circuit');
@@ -538,6 +540,8 @@ function splitComponentRef(c) {
 }
 
 function drawComponentRef(ctx, c, x, y, align, baseline) {
+  x += Number(c.label_dx) || 0;
+  y += Number(c.label_dy) || 0;
   const { prefix, suffix } = splitComponentRef(c);
   const size = Math.max(6, Math.min(72, Number(c.ref_font_size) || 16));
   const subSize = Math.max(6, size * 0.7);
@@ -567,22 +571,46 @@ function drawComponentRef(ctx, c, x, y, align, baseline) {
     ctx.fillText(tail, start + wRest, y + size * 0.22);
   }
   if (ED.refBoxes && total > 0) {
-    // The canvas context is translated by the user offset while drawing, but
-    // these are local label coordinates; add the offset for the hit box too.
-    const ox = Number(c.label_dx) || 0;
-    const oy = Number(c.label_dy) || 0;
-    const top = (baseline === 'top' ? y
+    const top = baseline === 'top' ? y
         : baseline === 'bottom' ? y - size * 1.15
-        : y - size * 0.65) + oy;
-    const sx = start + ox;
+        : y - size * 0.65;
     const box = ED.refBoxes.get(c.ref) || {
       x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity,
     };
-    box.x0 = Math.min(box.x0, sx - 2);
-    box.x1 = Math.max(box.x1, sx + total + 2);
+    box.x0 = Math.min(box.x0, start - 2);
+    box.x1 = Math.max(box.x1, start + total + 2);
     box.y0 = Math.min(box.y0, top);
     box.y1 = Math.max(box.y1, top + size * 1.35);
     ED.refBoxes.set(c.ref, box);
+  }
+}
+
+// Value/parameter text has its own offset: the name and the value can be
+// placed independently. The hit box is stored for direct dragging.
+function drawValueText(ctx, c, text, x, y, align, baseline) {
+  const dx = Number(c.value_dx) || 0;
+  const dy = Number(c.value_dy) || 0;
+  const px = x + dx, py = y + dy;
+  ctx.textAlign = align;
+  ctx.textBaseline = baseline;
+  ctx.fillText(text, px, py);
+  if (ED.valBoxes) {
+    const w = ctx.measureText(text).width;
+    const h = 14;
+    let x0 = px, x1 = px + w;
+    if (align === 'center') { x0 = px - w / 2; x1 = px + w / 2; }
+    else if (align === 'right' || align === 'end') { x0 = px - w; x1 = px; }
+    const top = baseline === 'top' ? py
+        : baseline === 'bottom' ? py - h
+        : py - h / 2;
+    const box = ED.valBoxes.get(c.ref) || {
+      x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity,
+    };
+    box.x0 = Math.min(box.x0, x0 - 2);
+    box.x1 = Math.max(box.x1, x1 + 2);
+    box.y0 = Math.min(box.y0, top - 2);
+    box.y1 = Math.max(box.y1, top + h + 2);
+    ED.valBoxes.set(c.ref, box);
   }
 }
 
@@ -1035,9 +1063,6 @@ function drawComponents(ctx, doc, wantLayer) {
     ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
     ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
     ctx.textAlign = 'center';
-    // User-dragged reference/value block. Body and pins stay fixed.
-    ctx.save();
-    ctx.translate(Number(c.label_dx) || 0, Number(c.label_dy) || 0);
 
     if (isGnd) {
       // no label
@@ -1076,19 +1101,18 @@ function drawComponents(ctx, doc, wantLayer) {
           }
         }
         if (value) {
-          ctx.textAlign = 'center';
           ctx.fillStyle = '#3a4150';
           ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(value, cx, y);
+          drawValueText(ctx, c, value, cx, y, 'center', 'bottom');
           y -= 14;
         }
         if (paras.length) {
-          ctx.textAlign = 'center';
           ctx.fillStyle = '#6b7284';
           ctx.font = "11px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
-          ctx.textBaseline = 'bottom';
-          for (const line of paras) { ctx.fillText(line, cx, y); y -= 13; }
+          for (const line of paras) {
+            drawValueText(ctx, c, line, cx, y, 'center', 'bottom');
+            y -= 13;
+          }
         }
       } else {
         let y = box[3] + (isAmp ? 11 : 2);
@@ -1119,19 +1143,18 @@ function drawComponents(ctx, doc, wantLayer) {
           drawComponentRef(ctx, c, cx, box[1] - refGap, 'center', 'bottom');
         }
         if (value) {
-          ctx.textAlign = 'center';
           ctx.fillStyle = '#3a4150';
           ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
-          ctx.textBaseline = 'top';
-          ctx.fillText(value, cx, y);
+          drawValueText(ctx, c, value, cx, y, 'center', 'top');
           y += 14;
         }
         if (paras.length) {
-          ctx.textAlign = 'center';
           ctx.fillStyle = '#6b7284';
           ctx.font = "11px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
-          ctx.textBaseline = 'top';
-          for (const line of paras) { ctx.fillText(line, cx, y); y += 13; }
+          for (const line of paras) {
+            drawValueText(ctx, c, line, cx, y, 'center', 'top');
+            y += 13;
+          }
         }
       }
     } else {
@@ -1157,24 +1180,20 @@ function drawComponents(ctx, doc, wantLayer) {
         y = cy + (isAmp ? 7 : 1);
       }
       if (value) {
-        // drawComponentRef leaves the context left-aligned; restore the side
-        // chosen for this component before drawing the value/parasitics.
-        ctx.textAlign = align;
         ctx.fillStyle = '#3a4150';
         ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
-        ctx.textBaseline = 'top';
-        ctx.fillText(value, x, y);
+        drawValueText(ctx, c, value, x, y, align, 'top');
         y += 14;
       }
       if (paras.length) {
-        ctx.textAlign = align;
         ctx.fillStyle = '#6b7284';
         ctx.font = "11px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
-        ctx.textBaseline = 'top';
-        for (const line of paras) { ctx.fillText(line, x, y); y += 13; }
+        for (const line of paras) {
+          drawValueText(ctx, c, line, x, y, align, 'top');
+          y += 13;
+        }
       }
     }
-    ctx.restore();
 
     // Connection points (pins) are an editing aid, not part of the drawing:
     // they only appear while wiring or placing. The default schematic is
@@ -1287,6 +1306,13 @@ function hitComponent(w) {
 }
 function hitComponentRef(w) {
   for (const [ref, b] of ED.refBoxes || []) {
+    if (w.x >= b.x0 && w.x <= b.x1 && w.y >= b.y0 && w.y <= b.y1)
+      return ref;
+  }
+  return null;
+}
+function hitComponentValue(w) {
+  for (const [ref, b] of ED.valBoxes || []) {
     if (w.x >= b.x0 && w.x <= b.x1 && w.y >= b.y0 && w.y <= b.y1)
       return ref;
   }
@@ -1427,6 +1453,22 @@ function bindCanvas() {
         ED.drag = {
           mode: 'ref', ref: labelRef, sx: w.x, sy: w.y,
           ox: Number(cc.label_dx) || 0, oy: Number(cc.label_dy) || 0,
+        };
+        docSet([{ op: 'begin' }]);
+        afterChange();
+        return;
+      }
+    }
+    const valueRef = hitComponentValue(w);
+    if (valueRef) {
+      const cc = (ED.doc.components || []).find((x) => x.ref === valueRef);
+      if (cc) {
+        ED.selection.clear();
+        ED.selection.add(valueRef);
+        ED.selWire = -1; ED.selSeg = -1;
+        ED.drag = {
+          mode: 'value', ref: valueRef, sx: w.x, sy: w.y,
+          ox: Number(cc.value_dx) || 0, oy: Number(cc.value_dy) || 0,
         };
         docSet([{ op: 'begin' }]);
         afterChange();
@@ -1603,11 +1645,12 @@ function bindCanvas() {
                 x: ED.drag.ox + dx, y: ED.drag.oy + dy }]);
       return;
     }
-    if (ED.drag.mode === 'ref') {
+    if (ED.drag.mode === 'ref' || ED.drag.mode === 'value') {
       // One schematic unit granularity; the component itself does not move.
       const dx = Math.round(w.x - ED.drag.sx);
       const dy = Math.round(w.y - ED.drag.sy);
-      docSet([{ op: 'label_offset', ref: ED.drag.ref,
+      const op = ED.drag.mode === 'ref' ? 'label_offset' : 'value_offset';
+      docSet([{ op: op, ref: ED.drag.ref,
                 x: ED.drag.ox + dx, y: ED.drag.oy + dy }]);
       return;
     }
@@ -1672,6 +1715,7 @@ function bindCanvas() {
     if (ED.drag && ED.drag.mode === 'wire') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'label') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'ref') docSet([{ op: 'end' }]);
+    if (ED.drag && ED.drag.mode === 'value') docSet([{ op: 'end' }]);
     if (ED.drag) { ED.drag = null; afterChange(); }
   });
 

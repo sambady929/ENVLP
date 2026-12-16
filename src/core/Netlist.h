@@ -175,6 +175,8 @@ struct Component {
     // stores the offset without moving the component or its pins.
     double label_dx = 0.0;
     double label_dy = 0.0;
+    double value_dx = 0.0;
+    double value_dy = 0.0;
     int size_db = 0;                     // order-of-magnitude offset, 10 dB steps
     // Independent V/I sources carry a DC value and an AC value, used by the
     // large-signal DC analysis and the (superposition) AC analysis respectively.

@@ -388,6 +388,8 @@ std::string geometry() {
         js << ",\"ref_font_size\":" << c.ref_font_size;
         js << ",\"label_dx\":" << num(c.label_dx)
            << ",\"label_dy\":" << num(c.label_dy);
+        js << ",\"value_dx\":" << num(c.value_dx)
+           << ",\"value_dy\":" << num(c.value_dy);
         // Cosmetic text/port notes carry their content in `value` and their
         // presentation in these fields. They are ignored by the analysis.
         js << ",\"font_size\":" << c.note_font_size;
@@ -651,6 +653,11 @@ const char* envlp_doc_set(const char* ops_json) {
             c.kind = k;
             c.nodes.assign(syms::pin_count(k), "");
             c.value_text = get(o, "value");
+            c.note_font_size = int(getn(o, "font_size", 14));
+            c.note_align = get(o, "text_align", "cc");
+            c.note_bold = getb(o, "bold", false);
+            c.note_italic = getb(o, "italic", false);
+            c.note_underline = getb(o, "underline", false);
             c.note_stroke = get(o, "stroke", "#10141a");
             c.note_fill = get(o, "fill", "#ffffff");
             c.note_filled = getb(o, "filled", false);
@@ -773,6 +780,14 @@ const char* envlp_doc_set(const char* ops_json) {
             if (c) {
                 c->label_dx = getn(o, "x", 0.0);
                 c->label_dy = getn(o, "y", 0.0);
+            }
+        } else if (op == "value_offset") {
+            syms::Component* c = nullptr;
+            for (auto& cc : g_doc.circuit.comps)
+                if (cc.ref == get(o, "ref")) c = &cc;
+            if (c) {
+                c->value_dx = getn(o, "x", 0.0);
+                c->value_dy = getn(o, "y", 0.0);
             }
         } else if (op == "rename") {
             std::string err;

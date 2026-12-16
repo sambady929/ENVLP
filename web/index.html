@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ENVLP — symbolic circuit analyser</title>
-<link rel="stylesheet" href="style.css?v=165">
+<link rel="stylesheet" href="style.css?v=166">
 <script>
   // Must be set *before* the MathJax bundle loads: the bundle augments this
   // object at startup, and assigning it afterwards replaces MathJax's own.
@@ -36,6 +36,12 @@
   <button id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
   <button id="btn-open" class="ghost">Open .envlp</button>
   <button id="btn-save" class="ghost">Save .envlp</button>
+  <select id="export-format" class="ghost" title="Image format">
+    <option value="svg">SVG</option>
+    <option value="png">PNG</option>
+    <option value="jpg">JPG</option>
+  </select>
+  <button id="btn-export" class="ghost">Export image</button>
   <button id="btn-examples" class="ghost">Examples…</button>
   <a id="btn-positivefb" class="linkbtn" href="https://positivefb.com" target="_blank"
      rel="noopener">PositiveFB</a>
@@ -93,6 +99,7 @@
         <div class="copybar">
           <button id="copy-text">Copy all</button>
           <button id="copy-latex">Copy LaTeX</button>
+          <button id="add-latex">Add to canvas</button>
           <button id="clear-results">Clear</button>
         </div>
       </div>
@@ -477,9 +484,9 @@
   </div>
 </dialog>
 
-<script src="envlp.js?v=165"></script>
-<script src="editor.js?v=165"></script>
-<script src="app.js?v=165"></script>
+<script src="envlp.js?v=166"></script>
+<script src="editor.js?v=166"></script>
+<script src="app.js?v=166"></script>
 </body>
 </html>
 
