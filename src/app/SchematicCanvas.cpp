@@ -204,6 +204,11 @@ SchematicCanvas::SchematicCanvas(wxWindow* parent, Document* doc)
       doc_(doc) {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     SetBackgroundColour(theme::canvas_bg);
+    // LTspice's schematic editor uses Tahoma; use the same face for component
+    // refs/values and net labels when the platform has it.
+    wxFont f = GetFont();
+    f.SetFaceName("Tahoma");
+    if (f.IsOk()) SetFont(f);
     SetFocus();
 }
 
@@ -903,6 +908,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         bool is_sel = sel_ == "#label" + std::to_string(i);
         wxFont f(l.font_size, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL,
                  wxFONTWEIGHT_NORMAL);
+        f.SetFaceName("Tahoma");
         dc.SetFont(f);
         wxString txt = wxString::FromUTF8(l.name);
         wxSize ts = dc.GetTextExtent(txt); // logical units (DC is scaled)
@@ -999,6 +1005,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         doc_circle(anchor, 5, theme::accent, false);
         wxFont saved = dc.GetFont();
         wxFont f(9, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD);
+        f.SetFaceName("Tahoma");
         dc.SetFont(f);
         wxString txt = wxString::FromUTF8(label_queue_.front());
         wxSize ts = dc.GetTextExtent(txt);
@@ -1040,6 +1047,7 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         wxFont old = dc.GetFont();
         wxFont f(11, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL,
                  wxFONTWEIGHT_BOLD);
+        f.SetFaceName("Tahoma");
         dc.SetFont(f);
         wxString txt = wxString::FromUTF8(hover_net_);
         wxSize ts = dc.GetTextExtent(txt);

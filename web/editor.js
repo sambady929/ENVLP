@@ -212,7 +212,7 @@ function drawPendingLabel(ctx) {
   const name = ED.labelQueue[0];
   if (!name) return;
   ctx.save();
-  ctx.font = "bold 12px 'Segoe UI', sans-serif";
+  ctx.font = "bold 12px Tahoma, 'Segoe UI', sans-serif";
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const w = ctx.measureText(name).width + 10;
@@ -261,7 +261,7 @@ function drawGhost(ctx) {
   for (const t of art.text) {
     ctx.save();
     ctx.fillStyle = '#2f6fed';
-    ctx.font = (t.b ? 'bold 15px ' : '12px ') + "'Segoe UI', sans-serif";
+    ctx.font = (t.b ? 'bold 15px ' : '12px ') + "Tahoma, 'Segoe UI', sans-serif";
     ctx.textAlign = t.c ? 'center' : 'left';
     ctx.textBaseline = t.c ? 'middle' : 'alphabetic';
     ctx.fillText(t.s, t.x, t.y);
@@ -270,14 +270,14 @@ function drawGhost(ctx) {
   if (ED.placing === 'ATEXT') {
     ctx.globalAlpha = 0.55;
     ctx.fillStyle = '#2f6fed';
-    ctx.font = "14px 'Segoe UI', sans-serif";
+    ctx.font = "14px Tahoma, 'Segoe UI', sans-serif";
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Text', 0, 0);
   } else if (ED.placing === 'APIN') {
     ctx.globalAlpha = 0.55;
     ctx.fillStyle = '#2f6fed';
-    ctx.font = "14px 'Segoe UI', sans-serif";
+    ctx.font = "14px Tahoma, 'Segoe UI', sans-serif";
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText('PORT', 9, -7);
@@ -518,7 +518,7 @@ function noteMathImage(tex, size, color) {
 
 function noteFont(c) {
   return (c.bold ? 'bold ' : '') + (c.italic ? 'italic ' : '') +
-         noteFontSize(c) + "px 'Segoe UI', sans-serif";
+         noteFontSize(c) + "px Tahoma, 'Segoe UI', sans-serif";
 }
 
 // Reference designators are drawn as "R" plus a subscripted "1", "out", ...
@@ -539,8 +539,8 @@ function drawComponentRef(ctx, c, x, y, align, baseline) {
   const { prefix, suffix } = splitComponentRef(c);
   const size = Math.max(6, Math.min(72, Number(c.ref_font_size) || 16));
   const subSize = Math.max(6, size * 0.7);
-  const refFont = "italic bold " + size + "px 'Segoe UI', sans-serif";
-  const subFont = "italic bold " + subSize + "px 'Segoe UI', sans-serif";
+  const refFont = "italic bold " + size + "px Tahoma, 'Segoe UI', sans-serif";
+  const subFont = "italic bold " + subSize + "px Tahoma, 'Segoe UI', sans-serif";
   if (!prefix || !suffix) {
     ctx.textAlign = align;
     ctx.textBaseline = baseline;
@@ -954,7 +954,7 @@ function drawComponents(ctx, doc, wantLayer) {
       for (const t of art.text) {
         ctx.save();
         ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
-        ctx.font = (t.b ? 'bold 15px ' : '12px ') + "'Segoe UI', sans-serif";
+        ctx.font = (t.b ? 'bold 15px ' : '12px ') + "Tahoma, 'Segoe UI', sans-serif";
         ctx.textAlign = t.c ? 'center' : 'left';
         ctx.textBaseline = t.c ? 'middle' : 'alphabetic';
         ctx.fillText(t.s, t.x, t.y);
@@ -995,7 +995,7 @@ function drawComponents(ctx, doc, wantLayer) {
     const cx = (box[0] + box[2]) / 2;
     const cy = (box[1] + box[3]) / 2;
     ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
-    ctx.font = "italic bold 12px 'Segoe UI', sans-serif";
+    ctx.font = "italic bold 12px Tahoma, 'Segoe UI', sans-serif";
     ctx.textAlign = 'center';
 
     if (isGnd) {
@@ -1023,8 +1023,8 @@ function drawComponents(ctx, doc, wantLayer) {
         ctx.textBaseline = 'bottom';
         if (showRef) {
           if (first) {
-            const firstFont = value ? "12px 'Segoe UI', sans-serif"
-                                    : "11px 'Segoe UI', sans-serif";
+            const firstFont = value ? "12px Tahoma, 'Segoe UI', sans-serif"
+                                    : "11px Tahoma, 'Segoe UI', sans-serif";
             ctx.font = firstFont;
             const lw = ctx.measureText(first).width;
             ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
@@ -1037,7 +1037,7 @@ function drawComponents(ctx, doc, wantLayer) {
         if (value) {
           ctx.textAlign = 'center';
           ctx.fillStyle = '#3a4150';
-          ctx.font = "12px 'Segoe UI', sans-serif";
+          ctx.font = "12px Tahoma, 'Segoe UI', sans-serif";
           ctx.textBaseline = 'bottom';
           ctx.fillText(value, cx, y);
           y -= 14;
@@ -1045,7 +1045,7 @@ function drawComponents(ctx, doc, wantLayer) {
         if (paras.length) {
           ctx.textAlign = 'center';
           ctx.fillStyle = '#6b7284';
-          ctx.font = "11px 'Segoe UI', sans-serif";
+          ctx.font = "11px Tahoma, 'Segoe UI', sans-serif";
           ctx.textBaseline = 'bottom';
           for (const line of paras) { ctx.fillText(line, cx, y); y -= 13; }
         }
@@ -1055,8 +1055,8 @@ function drawComponents(ctx, doc, wantLayer) {
           ctx.textBaseline = 'top';
           if (showRef) {
             if (first) {
-              const firstFont = value ? "12px 'Segoe UI', sans-serif"
-                                      : "11px 'Segoe UI', sans-serif";
+              const firstFont = value ? "12px Tahoma, 'Segoe UI', sans-serif"
+                                      : "11px Tahoma, 'Segoe UI', sans-serif";
               ctx.font = firstFont;
               const lw = ctx.measureText(first).width;
               ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
@@ -1080,7 +1080,7 @@ function drawComponents(ctx, doc, wantLayer) {
         if (value) {
           ctx.textAlign = 'center';
           ctx.fillStyle = '#3a4150';
-          ctx.font = "12px 'Segoe UI', sans-serif";
+          ctx.font = "12px Tahoma, 'Segoe UI', sans-serif";
           ctx.textBaseline = 'top';
           ctx.fillText(value, cx, y);
           y += 14;
@@ -1088,7 +1088,7 @@ function drawComponents(ctx, doc, wantLayer) {
         if (paras.length) {
           ctx.textAlign = 'center';
           ctx.fillStyle = '#6b7284';
-          ctx.font = "11px 'Segoe UI', sans-serif";
+          ctx.font = "11px Tahoma, 'Segoe UI', sans-serif";
           ctx.textBaseline = 'top';
           for (const line of paras) { ctx.fillText(line, cx, y); y += 13; }
         }
@@ -1120,7 +1120,7 @@ function drawComponents(ctx, doc, wantLayer) {
         // chosen for this component before drawing the value/parasitics.
         ctx.textAlign = align;
         ctx.fillStyle = '#3a4150';
-        ctx.font = "12px 'Segoe UI', sans-serif";
+        ctx.font = "12px Tahoma, 'Segoe UI', sans-serif";
         ctx.textBaseline = 'top';
         ctx.fillText(value, x, y);
         y += 14;
@@ -1128,7 +1128,7 @@ function drawComponents(ctx, doc, wantLayer) {
       if (paras.length) {
         ctx.textAlign = align;
         ctx.fillStyle = '#6b7284';
-        ctx.font = "11px 'Segoe UI', sans-serif";
+        ctx.font = "11px Tahoma, 'Segoe UI', sans-serif";
         ctx.textBaseline = 'top';
         for (const line of paras) { ctx.fillText(line, x, y); y += 13; }
       }
@@ -1149,7 +1149,7 @@ function drawComponents(ctx, doc, wantLayer) {
 }
 
 function drawLabels(ctx, doc) {
-  ctx.font = "bold 12px 'Segoe UI', sans-serif";
+  ctx.font = "bold 12px Tahoma, 'Segoe UI', sans-serif";
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const l of doc.labels || []) {
@@ -1189,7 +1189,7 @@ function drawWirePreview(ctx) {
 
 function drawHud(ctx, W, H) {
   ctx.fillStyle = '#6b7284';
-  ctx.font = '12px "Segoe UI", sans-serif';
+  ctx.font = '12px Tahoma, "Segoe UI", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   let hint;
@@ -1275,7 +1275,7 @@ function hitWireSeg(w) {
 // A net label under the cursor (so it can be selected and deleted).
 function hitLabel(w) {
   const ctx = canvas().getContext('2d');
-  ctx.font = "bold 12px 'Segoe UI', sans-serif";
+  ctx.font = "bold 12px Tahoma, 'Segoe UI', sans-serif";
   for (let i = (ED.doc.labels || []).length - 1; i >= 0; --i) {
     const l = ED.doc.labels[i];
     const tw = ctx.measureText(l.name || '').width + 8;
@@ -2052,7 +2052,7 @@ function buildPalette() {
     // tile is not blank.
     if (k.token === 'ATEXT') {
       ctx.fillStyle = '#10141a';
-      ctx.font = "bold 18px 'Segoe UI', sans-serif";
+      ctx.font = "bold 18px Tahoma, 'Segoe UI', sans-serif";
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('T', 37, 22);

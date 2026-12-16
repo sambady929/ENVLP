@@ -26,7 +26,7 @@
 html, body { margin: 0; height: 100%; }
 body {
   background: var(--chrome); color: var(--text);
-  font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+  font: 14px/1.45 Tahoma, "Segoe UI", system-ui, sans-serif;
   display: flex; flex-direction: column; height: 100vh; overflow: hidden;
 }
 
