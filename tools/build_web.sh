@@ -72,6 +72,14 @@ em++ -O2 -std=c++17 -fexceptions \
     -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=16777216 -sENVIRONMENT=web \
     -o "$WEB/envlp.js"
 
+# Cache-bust the wasm together with the JS. index.html versions envlp.js, but
+# the wasm is fetched by that script under a stable name; without this a browser
+# can keep an old engine while loading the new UI/JS.
+BUILD_ID=$(sed -n "s/.*const BUILD = '\([^']*\)'.*/\1/p" "$ROOT/web/app.js" | head -n1)
+if [ -n "$BUILD_ID" ]; then
+    sed -i "s/envlp\\.wasm/envlp.wasm?v=$BUILD_ID/g" "$WEB/envlp.js"
+fi
+
 # --- 3. assets ------------------------------------------------------------
 say "copying the typesetting and plotting bundles + examples"
 mkdir -p "$WEB/mathjax" "$WEB/plotly" "$WEB/examples"

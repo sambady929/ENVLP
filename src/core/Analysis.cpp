@@ -4047,6 +4047,42 @@ TransientOperatingPoint transient_symbolic_operating_point(
     return out;
 }
 
+// Elements that are linear for a hand small-signal/transient analysis. The
+// transient path may use the same symbolic transfer function as the AC card,
+// so controlled sources, ideal amplifiers, coupled inductors, and the ideal
+// s/1s blocks belong here too. MOSFETs/BJTs/diodes are handled by their
+// explicit small-signal parameters where possible, not by this predicate.
+bool is_linear_element(Kind k) {
+    if (syms::is_annotation(k)) return true;
+    switch (k) {
+        case Kind::R:
+        case Kind::C:
+        case Kind::L:
+        case Kind::V:
+        case Kind::I:
+        case Kind::E:
+        case Kind::G:
+        case Kind::GND:
+        case Kind::VDD:
+        case Kind::T:
+        case Kind::K:
+        case Kind::NULLOR:
+        case Kind::OPAMP:
+        case Kind::OTA:
+        case Kind::FDOTA:
+        case Kind::FDOPAMP:
+        case Kind::AMP:
+        case Kind::GM:
+        case Kind::IS:
+        case Kind::SBLK:
+        case Kind::CCCS:
+        case Kind::CCVS:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // A step has no period to divide down, so derive a useful time step from the
 // reactive parts instead. This is deliberately a conservative hand-analysis
 // estimate: the smallest R*C, L/R, or sqrt(L*C) in the network. Without it a
@@ -4121,21 +4157,15 @@ StepTimeScale step_time_scale(const Circuit& c) {
 // initialised to the AC phasor at t=0.
 bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
                                CardResult& cr) {
-    for (const auto& cc : c.comps) {
-        switch (cc.kind) {
-            case Kind::R:
-            case Kind::C:
-            case Kind::L:
-            case Kind::V:
-            case Kind::I:
-            case Kind::GND:
-            case Kind::VDD:
-                break;
-            default:
-                return false;
+    // The transfer-function engine already builds the small-signal model for
+    // MOSFETs/BJTs/diodes from their explicit gm/ro/caps. Use it here too:
+    // otherwise every transistor example silently loses its symbolic sine.
+    bool all_linear = true;
+    for (const auto& cc : c.comps)
+        if (!is_linear_element(cc.kind)) {
+            all_linear = false;
+            break;
         }
-    }
-
     struct Term {
         const Component* source;
         SourceSine sine;
@@ -4155,13 +4185,21 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
         tf.kind = AnalysisKind::TransferFunction;
         tf.input_ref = cc.ref;
         tf.output = s.output;
-        tf.prune = false;
+        // Exact symbolic H(s) is compact for linear passives/controlled
+        // sources. For a transistor stage the exact rational can be singular
+        // or enormous; the low-entropy small-signal form is the hand model.
+        tf.prune = all_linear ? false : true;
         try {
             CardResult tfr = analyze_tf(c, tf);
             if (!tfr.has_transfer) return false;
             ex ss = tfr.transfer.params.get("s");
-            const ex& np = tfr.transfer.pruned.num_poly;
-            const ex& dp = tfr.transfer.pruned.den_poly;
+            int nz = 0, dz = 0;
+            for (const auto& f : tfr.transfer.pruned.num_factors)
+                if (f.origin_s) ++nz;
+            for (const auto& f : tfr.transfer.pruned.den_factors)
+                if (f.origin_s) ++dz;
+            ex np = tfr.transfer.pruned.num_poly * GiNaC::pow(ss, nz);
+            ex dp = tfr.transfer.pruned.den_poly * GiNaC::pow(ss, dz);
             int nd = 0, dd = 0;
             try {
                 nd = np.has(ss) ? np.degree(ss) : 0;
@@ -4251,7 +4289,8 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
     cr.latex = tex;
     cr.latex_report = "\\text{Steady-state sine response}\\quad " + tex + "\n";
     cr.report =
-        "Transient analysis -- steady-state sine (linear circuit)\n"
+        std::string("Transient analysis -- steady-state sine (") +
+        (all_linear ? "linear circuit" : "small-signal model") + ")\n"
         "The input is assumed to have been running for a long time; the\n"
         "startup exponential is intentionally omitted.\n";
     cr.report += "f = " + eng::format_eng(terms.front().sine.freq, 6) +
@@ -4354,7 +4393,18 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
         }
     }
     TransientResult tr = solve_transient_numeric(c, nm, pm, s.tech.vdd, to);
-    if (!tr.ok) throw std::runtime_error(tr.error);
+    std::string numeric_error;
+    if (!tr.ok) {
+        // The symbolic small-signal equation is still useful even when the
+        // large-signal Newton solve cannot follow a hard step (a cascoded
+        // mirror is the usual case). Keep a placeholder point so the same
+        // output/equation path can run; the report says the plot is absent.
+        numeric_error = tr.error;
+        tr.points.clear();
+        TransientPoint p;
+        p.t = 0.0;
+        tr.points.push_back(p);
+    }
     if (tr.points.empty())
         throw std::runtime_error("transient: no output points");
 
@@ -4479,6 +4529,10 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                   to.t_step, to.t_stop, tr.points.size());
     cr.report = b;
     if (!auto_step_note.empty()) cr.report += auto_step_note;
+    if (!numeric_error.empty()) {
+        cr.report += "numeric waveform unavailable: " + numeric_error +
+                     "\n(symbolic small-signal equation follows)\n";
+    }
     cr.report += "----------------------------------------\n";
     std::snprintf(b, sizeof(b), "final %s = %.9g\n", label.c_str(),
                   value_at(last));
@@ -4493,28 +4547,12 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                                  mos_region_name(kv.second)});
         }
     }
-    // For a linear first-order network driven by a STEP, add the closed-form
-    // time-domain equation alongside the numerical waveform. This is the
-    // equation a designer expects to see for a simple RC/RL transient.
+    // Add the closed-form time-domain equation alongside the numerical
+    // waveform. The transfer engine supplies the small-signal H(s) for
+    // transistor circuits as well, so a simple first-order gm*R stage still
+    // gets the hand equation instead of only a plot.
     std::string eq_text, eq_latex, eq_note;
-    bool linear = true;
-    for (const auto& cc : c.comps) {
-        switch (cc.kind) {
-            case Kind::R:
-            case Kind::C:
-            case Kind::L:
-            case Kind::V:
-            case Kind::I:
-            case Kind::GND:
-            case Kind::VDD:
-                break;
-            default:
-                linear = false;
-                break;
-        }
-        if (!linear) break;
-    }
-    if (linear) {
+    {
         std::string src = s.input_ref;
         const Component* source = src.empty() ? nullptr : c.find(src);
         if (!source) {
@@ -4558,8 +4596,17 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                 CardResult tfr = analyze_tf(c, tf);
                 if (tfr.has_transfer) {
                     ex s_sym = tfr.transfer.params.get("s");
-                    const ex& np = tfr.transfer.pruned.num_poly;
-                    const ex& dp = tfr.transfer.pruned.den_poly;
+                    int nz = 0, dz = 0;
+                    for (const auto& f : tfr.transfer.pruned.num_factors)
+                        if (f.origin_s) ++nz;
+                    for (const auto& f : tfr.transfer.pruned.den_factors)
+                        if (f.origin_s) ++dz;
+                    ex np =
+                        tfr.transfer.pruned.num_poly *
+                        GiNaC::pow(s_sym, nz);
+                    ex dp =
+                        tfr.transfer.pruned.den_poly *
+                        GiNaC::pow(s_sym, dz);
                     int nd = 0, dd = 0;
                     try {
                         nd = np.has(s_sym) ? np.degree(s_sym) : 0;
@@ -4567,7 +4614,12 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                     } catch (...) {
                         dd = -1;
                     }
-                    if (dd == 1 && nd <= 1) {
+                    if (dd == 0 && nd == 0) {
+                        ex a0 = np.coeff(s_sym, 0);
+                        ex v = ex(step_amp) * a0;
+                        eq_text = label + "(t) = " + pretty(v);
+                        eq_latex = label + "(t) = " + to_latex(v);
+                    } else if (dd == 1 && nd <= 1) {
                         ex a0 = np.coeff(s_sym, 0);
                         ex a1 = nd == 1 ? np.coeff(s_sym, 1) : ex(0);
                         ex b1 = dp.coeff(s_sym, 1);
@@ -4612,7 +4664,7 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                             eq_text = label + "(t) = " + expr;
                             eq_latex = label + "(t) = " + tex;
                         }
-                    } else if (dd == 2 && nd <= 1) {
+                    } else if (dd == 2 && nd <= 2) {
                         // A two-capacitor network is still a hand equation: two
                         // real poles give the sum of two exponentials. The
                         // coefficients are evaluated from the low-entropy
@@ -4620,7 +4672,8 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                         // K1/K2 as named quantities, with their values in the
                         // note, rather than burying the reader in a quartic.
                         ex a0 = np.coeff(s_sym, 0);
-                        ex a1 = nd == 1 ? np.coeff(s_sym, 1) : ex(0);
+                        ex a1 = nd >= 1 ? np.coeff(s_sym, 1) : ex(0);
+                        ex a2 = nd >= 2 ? np.coeff(s_sym, 2) : ex(0);
                         ex b1 = dp.coeff(s_sym, 1);
                         ex b2 = dp.coeff(s_sym, 2);
                         if (!b2.is_zero()) {
@@ -4637,12 +4690,12 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                                 ex sq = GiNaC::sqrt(disc);
                                 ex r1 = (-b1 - sq) / (2 * b2);
                                 ex r2 = (-b1 + sq) / (2 * b2);
-                                ex k1 = ((a0 + a1 * r1) /
-                                         (r1 * b2 * (r1 - r2)))
-                                            .normal();
-                                ex k2 = ((a0 + a1 * r2) /
-                                         (r2 * b2 * (r2 - r1)))
-                                            .normal();
+                                ex n1 = a0 + a1 * r1 + a2 * r1 * r1;
+                                ex n2 = a0 + a1 * r2 + a2 * r2 * r2;
+                                ex k1 =
+                                    (n1 / (r1 * b2 * (r1 - r2))).normal();
+                                ex k2 =
+                                    (n2 / (r2 * b2 * (r2 - r1))).normal();
                                 ex tau1 = (-1 / r1).normal();
                                 ex tau2 = (-1 / r2).normal();
                                 auto tau_text = [](const ex& x) {
@@ -4682,6 +4735,90 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                                     tau_text(tau1) + " s, tau2 = " +
                                     tau_text(tau2) + " s, K1 = " + pretty(k1) +
                                     ", K2 = " + pretty(k2);
+                            } else if (disc_v < 0.0) {
+                                // Underdamped pair: peaking stages (the
+                                // cherry-hooper example is the canonical one)
+                                // need cosine/sine, not a growing exponential.
+                                auto num = [&](const ex& x, double& v) {
+                                    try {
+                                        v = syms::eval_complex(
+                                                x, tfr.transfer.params, 0.0)
+                                                .real();
+                                        return std::isfinite(v);
+                                    } catch (...) {
+                                        return false;
+                                    }
+                                };
+                                double A0 = 0, A1 = 0, A2 = 0, B1 = 0, B2 = 0;
+                                if (!num(a0, A0) || !num(a1, A1) ||
+                                    !num(a2, A2) || !num(b1, B1) ||
+                                    !num(b2, B2))
+                                    throw std::runtime_error(
+                                        "complex step coefficients "
+                                        "unavailable");
+                                const std::complex<double> pole(
+                                    -B1 / (2.0 * B2),
+                                    std::sqrt(-disc_v) / (2.0 * B2));
+                                const std::complex<double> N =
+                                    A0 + A1 * pole + A2 * pole * pole;
+                                const std::complex<double> Dprime =
+                                    B1 + 2.0 * B2 * pole;
+                                const std::complex<double> C =
+                                    N / (pole * Dprime);
+                                const double alpha = pole.real();
+                                const double wd = pole.imag();
+                                const double ac = 2.0 * C.real();
+                                const double bs = -2.0 * C.imag();
+                                const std::string decay =
+                                    alpha < 0.0
+                                        ? "exp(-t/" +
+                                              eng::format_si(-1.0 / alpha, 6) +
+                                              ")"
+                                        : "exp(" +
+                                              eng::format_si(alpha, 6) + "*t)";
+                                const std::string decay_tex =
+                                    alpha < 0.0
+                                        ? "e^{-t/" +
+                                              eng::format_si(-1.0 / alpha, 6) +
+                                              "}"
+                                        : "e^{" + eng::format_si(alpha, 6) +
+                                              "t}";
+                                std::string body = eng::format_si(A0, 6);
+                                std::string body_tex = eng::format_si(A0, 6);
+                                auto add = [&](double v, const std::string& term,
+                                               const std::string& term_tex) {
+                                    if (std::fabs(v) < 1e-18) return;
+                                    const std::string sign =
+                                        v >= 0.0 ? " + " : " - ";
+                                    body += sign +
+                                            eng::format_si(std::fabs(v), 6) +
+                                            "*" + term;
+                                    body_tex += sign +
+                                                eng::format_si(std::fabs(v), 6) +
+                                                term_tex;
+                                };
+                                const std::string wtxt =
+                                    eng::format_si(wd, 6);
+                                add(ac, decay + "*cos(" + wtxt + "*t)",
+                                    decay_tex + "\\cos(" + wtxt + "t)");
+                                add(bs, decay + "*sin(" + wtxt + "*t)",
+                                    decay_tex + "\\sin(" + wtxt + "t)");
+                                if (std::fabs(step_amp - 1.0) > 1e-12) {
+                                    const std::string amp_txt =
+                                        eng::format_eng(step_amp, 4);
+                                    body = amp_txt + "*(" + body + ")";
+                                    body_tex = to_latex(ex(step_amp)) +
+                                               "\\left(" + body_tex +
+                                               "\\right)";
+                                }
+                                eq_text = label + "(t) = " + body;
+                                eq_latex = label + "(t) = " + body_tex;
+                                eq_note =
+                                    "second-order complex-pole response; "
+                                    "alpha = " +
+                                    eng::format_si(alpha, 6) +
+                                    " 1/s, omega_d = " +
+                                    eng::format_si(wd, 6) + " rad/s";
                             }
                         }
                     }
@@ -4703,8 +4840,17 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                 CardResult tfr = analyze_tf(c, tf);
                 if (tfr.has_transfer) {
                     ex s_sym = tfr.transfer.params.get("s");
-                    const ex& np = tfr.transfer.pruned.num_poly;
-                    const ex& dp = tfr.transfer.pruned.den_poly;
+                    int nz = 0, dz = 0;
+                    for (const auto& f : tfr.transfer.pruned.num_factors)
+                        if (f.origin_s) ++nz;
+                    for (const auto& f : tfr.transfer.pruned.den_factors)
+                        if (f.origin_s) ++dz;
+                    ex np =
+                        tfr.transfer.pruned.num_poly *
+                        GiNaC::pow(s_sym, nz);
+                    ex dp =
+                        tfr.transfer.pruned.den_poly *
+                        GiNaC::pow(s_sym, dz);
                     int nd = 0, dd = 0;
                     try {
                         nd = np.has(s_sym) ? np.degree(s_sym) : 0;
