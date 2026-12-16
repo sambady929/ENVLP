@@ -4140,7 +4140,11 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
         const Component* source;
         SourceSine sine;
         double mag = 0.0, phase = 0.0, h0 = 0.0;
-        ex a0, a1, b1; // first-order transfer coefficients
+        // Ascending powers of s. Keeping the whole polynomial lets the
+        // steady-state sine use the real/imaginary parts of H(j*omega)
+        // directly, so a second-order (or higher) RC/RLC network still gets a
+        // symbolic amplitude and phase instead of falling back to numbers.
+        std::vector<ex> nc, dc;
     };
     std::vector<Term> terms;
     for (const auto& cc : c.comps) {
@@ -4165,11 +4169,10 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
             } catch (...) {
                 return false;
             }
-            if (dd != 1 || nd > 1) return false;
-            ex a0 = np.coeff(ss, 0);
-            ex a1 = nd == 1 ? np.coeff(ss, 1) : ex(0);
-            ex b1 = dp.coeff(ss, 1);
-            if (b1.is_zero()) return false;
+            if (dd < 0 || dd > 4 || nd < 0 || nd > 4) return false;
+            std::vector<ex> nc, dc;
+            for (int k = 0; k <= nd; ++k) nc.push_back(np.coeff(ss, k));
+            for (int k = 0; k <= dd; ++k) dc.push_back(dp.coeff(ss, k));
             const double w = 2.0 * M_PI * sn.freq;
             const double db = syms::mag_db_at(tfr.transfer, w);
             const double ph = syms::phase_deg_at(tfr.transfer, w);
@@ -4182,7 +4185,7 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
                 h0 = 0.0;
             }
             terms.push_back({&cc, sn, std::pow(10.0, db / 20.0),
-                             ph * M_PI / 180.0, h0, a0, a1, b1});
+                             ph * M_PI / 180.0, h0, nc, dc});
         } catch (...) {
             return false;
         }
@@ -4209,16 +4212,38 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
             terms.size() == 1 ? "omega" : ("omega_" + std::to_string(i + 1));
         ex omega = GiNaC::symbol(omega_name);
         ex u = t_sym; // steady-state assumption: no sine start-up delay
-        ex amp = GiNaC::sqrt(GiNaC::pow(t.a0, 2) +
-                             GiNaC::pow(t.a1 * omega, 2)) /
-                 GiNaC::sqrt(1 + GiNaC::pow(t.b1 * omega, 2));
+        ex num_re = 0, num_im = 0, den_re = 0, den_im = 0;
+        auto split = [&](const std::vector<ex>& poly, ex& re, ex& im) {
+            for (size_t k = 0; k < poly.size(); ++k) {
+                ex term = poly[k] * GiNaC::pow(omega, int(k));
+                const int q = int(k / 2);
+                ex sign = (q % 2) ? ex(-1) : ex(1);
+                if (k % 2 == 0)
+                    re += sign * term;
+                else
+                    im += sign * term;
+            }
+        };
+        split(t.nc, num_re, num_im);
+        split(t.dc, den_re, den_im);
+        ex amp = GiNaC::sqrt(num_re * num_re + num_im * num_im) /
+                 GiNaC::sqrt(den_re * den_re + den_im * den_im);
         ex phase;
-        if (t.a0.is_zero())
-            phase = ex(M_PI / 2) - GiNaC::atan(t.b1 * omega);
-        else
-            phase = GiNaC::atan(t.a1 * omega / t.a0) -
-                    GiNaC::atan(t.b1 * omega);
-        total += t.a0 * ex(t.sine.offset) +
+        if (t.dc.size() == 2) {
+            // Keep the familiar first-order atan form for a single pole.
+            const ex& a0 = t.nc[0];
+            const ex a1 = t.nc.size() > 1 ? t.nc[1] : ex(0);
+            if (a0.is_zero())
+                phase = ex(M_PI / 2) -
+                        GiNaC::atan(t.dc[1] * omega);
+            else
+                phase = GiNaC::atan(a1 * omega / a0) -
+                        GiNaC::atan(t.dc[1] * omega);
+        } else {
+            phase = GiNaC::atan2(num_im, num_re) -
+                    GiNaC::atan2(den_im, den_re);
+        }
+        total += t.nc[0] * ex(t.sine.offset) +
                  ex(t.sine.amplitude) * amp * GiNaC::sin(omega * u + phase);
     }
     std::string eq = s.output + "(t) = " + pretty(total);
@@ -4586,6 +4611,78 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                             }
                             eq_text = label + "(t) = " + expr;
                             eq_latex = label + "(t) = " + tex;
+                        }
+                    } else if (dd == 2 && nd <= 1) {
+                        // A two-capacitor network is still a hand equation: two
+                        // real poles give the sum of two exponentials. The
+                        // coefficients are evaluated from the low-entropy
+                        // quadratic; the printed form keeps tau1/tau2 and
+                        // K1/K2 as named quantities, with their values in the
+                        // note, rather than burying the reader in a quartic.
+                        ex a0 = np.coeff(s_sym, 0);
+                        ex a1 = nd == 1 ? np.coeff(s_sym, 1) : ex(0);
+                        ex b1 = dp.coeff(s_sym, 1);
+                        ex b2 = dp.coeff(s_sym, 2);
+                        if (!b2.is_zero()) {
+                            ex disc = b1 * b1 - 4 * b2;
+                            double disc_v = 0.0;
+                            try {
+                                disc_v = syms::eval_complex(
+                                             disc, tfr.transfer.params, 0.0)
+                                             .real();
+                            } catch (...) {
+                                disc_v = 0.0;
+                            }
+                            if (disc_v > 0.0) {
+                                ex sq = GiNaC::sqrt(disc);
+                                ex r1 = (-b1 - sq) / (2 * b2);
+                                ex r2 = (-b1 + sq) / (2 * b2);
+                                ex k1 = ((a0 + a1 * r1) /
+                                         (r1 * b2 * (r1 - r2)))
+                                            .normal();
+                                ex k2 = ((a0 + a1 * r2) /
+                                         (r2 * b2 * (r2 - r1)))
+                                            .normal();
+                                ex tau1 = (-1 / r1).normal();
+                                ex tau2 = (-1 / r2).normal();
+                                auto tau_text = [](const ex& x) {
+                                    try {
+                                        const double v =
+                                            GiNaC::ex_to<GiNaC::numeric>(
+                                                x.eval())
+                                                .to_double();
+                                        return eng::format_si(v, 6);
+                                    } catch (...) {
+                                        return pretty(x);
+                                    }
+                                };
+                                const std::string amp_txt =
+                                    eng::format_eng(step_amp, 4);
+                                std::string body =
+                                    pretty(a0) + " + K1*exp(-t/tau1) + " +
+                                    "K2*exp(-t/tau2)";
+                                std::string body_tex =
+                                    to_latex(a0) +
+                                    " + K_1\\,e^{-t/\\tau_1} + "
+                                    "K_2\\,e^{-t/\\tau_2}";
+                                if (std::fabs(step_amp - 1.0) > 1e-12) {
+                                    body = amp_txt + "*(" + body + ")";
+                                    body_tex = to_latex(ex(step_amp)) +
+                                               "\\left(" + body_tex + "\\right)";
+                                }
+                                eq_text = label + "(t) = " + body;
+                                eq_latex = label + "(t) = " + body_tex +
+                                           "\\quad \\tau_1=" +
+                                           to_latex(tau1) + ",\\;\\tau_2=" +
+                                           to_latex(tau2) + ",\\;K_1=" +
+                                           to_latex(k1) + ",\\;K_2=" +
+                                           to_latex(k2);
+                                eq_note =
+                                    "second-order real-pole response; tau1 = " +
+                                    tau_text(tau1) + " s, tau2 = " +
+                                    tau_text(tau2) + " s, K1 = " + pretty(k1) +
+                                    ", K2 = " + pretty(k2);
+                            }
                         }
                     }
                 }
