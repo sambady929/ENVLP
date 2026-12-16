@@ -61,6 +61,9 @@ private:
     // value ("10k", "2.5p", "1e-13").
     void add_scalar_row(const wxString& label, std::string* target,
                         const std::string& unit);
+    // Select the source waveform type and edit its fields without typing a
+    // SPICE directive. The canonical text still lives in value_text.
+    void add_waveform_editor(syms::Component* comp);
     bool rename_component(const std::string& old_ref, const wxString& new_ref);
 
     void on_analysis_changed(wxCommandEvent& e);

@@ -4047,6 +4047,74 @@ TransientOperatingPoint transient_symbolic_operating_point(
     return out;
 }
 
+// A step has no period to divide down, so derive a useful time step from the
+// reactive parts instead. This is deliberately a conservative hand-analysis
+// estimate: the smallest R*C, L/R, or sqrt(L*C) in the network. Without it a
+// 1 ns RC driven by a step and the UI's default 1 us step looks like a slow
+// numerical ramp rather than a step.
+struct StepTimeScale {
+    bool applicable = false;
+    bool only_step_sources = true;
+    double h = 0.0;
+    double needed_stop = 0.0;
+    double tau_min = 0.0;
+    double tau_max = 0.0;
+    double max_delay = 0.0;
+};
+
+StepTimeScale step_time_scale(const Circuit& c) {
+    StepTimeScale out;
+    std::vector<double> rs, cs, ls;
+    for (const auto& cc : c.comps) {
+        if (cc.kind == Kind::R || cc.kind == Kind::C || cc.kind == Kind::L) {
+            double v = 0.0;
+            if (!eng::parse_value(cc.value_text, v) || !(v > 0.0) ||
+                !std::isfinite(v))
+                continue;
+            if (cc.kind == Kind::R) rs.push_back(v);
+            else if (cc.kind == Kind::C) cs.push_back(v);
+            else ls.push_back(v);
+        }
+        if (cc.kind != Kind::V && cc.kind != Kind::I) continue;
+        SourceStep st = transient_step_info(cc);
+        if (st.is_step) {
+            out.applicable = true;
+            out.max_delay = std::max(out.max_delay, st.delay);
+            continue;
+        }
+        const std::string w = cc.value_text;
+        std::string low;
+        for (char ch : w) low += char(std::tolower((unsigned char)ch));
+        size_t b = low.find_first_not_of(" \t\r\n");
+        low = b == std::string::npos ? std::string() : low.substr(b);
+        double v = 0.0;
+        if (low.empty() || low.rfind("dc", 0) == 0 ||
+            eng::parse_value(low, v))
+            continue;
+        out.only_step_sources = false;
+    }
+    if (!out.applicable) return out;
+
+    auto add = [&](double tau) {
+        if (!(tau > 0.0) || !std::isfinite(tau)) return;
+        if (out.tau_min == 0.0 || tau < out.tau_min) out.tau_min = tau;
+        if (tau > out.tau_max) out.tau_max = tau;
+    };
+    for (double r : rs)
+        for (double cap : cs) add(r * cap);
+    for (double l : ls)
+        for (double cap : cs) add(std::sqrt(l * cap));
+    if (cs.empty())
+        for (double l : ls)
+            for (double r : rs) add(l / r);
+
+    if (out.tau_min > 0.0) {
+        out.h = out.tau_min / 20.0;
+        out.needed_stop = out.max_delay + 100.0 * out.tau_max;
+    }
+    return out;
+}
+
 // A linear circuit driven by a sine is a hand-analysis problem: assume the
 // sine has been running forever and report the phase-shifted steady-state
 // output. There is no startup exponential because the reactive state is
@@ -4230,6 +4298,36 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                              eng::format_si(timing.period, 6) + " s period)\n";
         }
     }
+    // A step is a one-shot edge. Use the reactive time constants to keep the
+    // edge from being stretched into a numerical ramp, and shorten an
+    // over-long stop time to a range where the step can actually be seen.
+    {
+        StepTimeScale scale = step_time_scale(c);
+        if (scale.applicable && scale.needed_stop > 0.0 &&
+            scale.only_step_sources && to.t_stop > scale.needed_stop) {
+            auto_step_note += "stop time shortened to " +
+                              eng::format_si(scale.needed_stop, 6) +
+                              " s to show the step (slowest time constant " +
+                              eng::format_si(scale.tau_max, 6) + " s)\n";
+            to.t_stop = scale.needed_stop;
+        }
+        if (scale.applicable && scale.h > 0.0 && scale.h < to.t_step) {
+            auto_step_note += "time step reduced to " +
+                              eng::format_si(scale.h, 6) +
+                              " s to resolve the step edge (fastest time "
+                              "constant " +
+                              eng::format_si(scale.tau_min, 6) + " s)\n";
+            to.t_step = scale.h;
+        }
+        long steps = long(std::ceil(to.t_stop / to.t_step - 1e-12));
+        if (steps > 200000) {
+            to.t_step = to.t_stop / 200000.0;
+            auto_step_note += "time step limited to " +
+                              eng::format_si(to.t_step, 6) +
+                              " s by the point limit; reduce the stop time for "
+                              "more edge detail\n";
+        }
+    }
     TransientResult tr = solve_transient_numeric(c, nm, pm, s.tech.vdd, to);
     if (!tr.ok) throw std::runtime_error(tr.error);
     if (tr.points.empty())
@@ -4320,7 +4418,7 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
             SourceStep ss = transient_step_info(cc);
             if (!ss.is_step) continue;
             if (node_a != cc.nodes[0] && node_a != cc.nodes[1]) continue;
-            if (ss.delay < 0.0 || ss.delay > s.t_stop) continue;
+            if (ss.delay < 0.0 || ss.delay > to.t_stop) continue;
             edges.push_back({ss.delay, ss.before, ss.after});
         }
         if (!edges.empty()) {
@@ -4353,7 +4451,7 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
     std::snprintf(b, sizeof(b),
                   "Transient analysis -- backward Euler\n"
                   "t_step = %.6g s, t_stop = %.6g s, points = %zu\n",
-                  to.t_step, s.t_stop, tr.points.size());
+                  to.t_step, to.t_stop, tr.points.size());
     cr.report = b;
     if (!auto_step_note.empty()) cr.report += auto_step_note;
     cr.report += "----------------------------------------\n";

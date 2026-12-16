@@ -3,10 +3,13 @@
 #include "Theme.h"
 #include "core/Eng.h"
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
+#include <vector>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/combobox.h>
@@ -396,6 +399,93 @@ void PropertiesPanel::add_scalar_row(const wxString& label, std::string* target,
     });
 }
 
+namespace {
+
+std::string wave_trim(const std::string& s) {
+    size_t b = 0, e = s.size();
+    while (b < e && std::isspace((unsigned char)s[b])) ++b;
+    while (e > b && std::isspace((unsigned char)s[e - 1])) --e;
+    return s.substr(b, e - b);
+}
+
+std::string wave_upper(std::string s) {
+    for (auto& c : s) c = char(std::toupper((unsigned char)c));
+    return s;
+}
+
+struct SourceWaveSpec {
+    std::string type = "DC";
+    std::vector<std::string> args;
+    std::string raw;
+    bool custom = false;
+};
+
+SourceWaveSpec parse_source_wave(const std::string& text) {
+    SourceWaveSpec out;
+    const std::string raw = wave_trim(text);
+    if (raw.empty()) return out;
+    const size_t open = raw.find('(');
+    const size_t close = raw.rfind(')');
+    if (open != std::string::npos && close != std::string::npos &&
+        close > open) {
+        out.type = wave_upper(wave_trim(raw.substr(0, open)));
+        if (out.type == "SINE") out.type = "SIN";
+        std::string body = raw.substr(open + 1, close - open - 1);
+        for (auto& c : body)
+            if (c == ',') c = ' ';
+        std::istringstream in(body);
+        std::string a;
+        while (in >> a) out.args.push_back(a);
+        if (out.type == "STEP" || out.type == "PULSE" ||
+            out.type == "SIN" || out.type == "PWL")
+            return out;
+        out.custom = true;
+        out.raw = raw;
+        return out;
+    }
+    double v = 0.0;
+    const std::string low = wave_upper(wave_trim(raw.substr(0, 2)));
+    if (low == "DC" || low == "AC" || syms::eng::parse_value(raw, v)) {
+        out.type = "DC";
+        return out;
+    }
+    out.type = "CUSTOM";
+    out.custom = true;
+    out.raw = raw;
+    return out;
+}
+
+std::vector<std::string> wave_defaults(const std::string& type) {
+    if (type == "STEP") return {"0", "1", "0"};
+    if (type == "PULSE") return {"0", "1", "0", "1n", "1n", "10u", "20u"};
+    if (type == "SIN") return {"0", "1", "1k", "0", "0"};
+    if (type == "PWL") return {"0", "0", "1u", "1"};
+    return {};
+}
+
+std::vector<wxString> wave_labels(const std::string& type) {
+    if (type == "STEP") return {"Initial", "Final", "Delay"};
+    if (type == "PULSE")
+        return {"V1", "V2", "Delay", "Rise", "Fall", "Width", "Period"};
+    if (type == "SIN") return {"Offset", "Amplitude", "Freq", "Delay", "Theta"};
+    if (type == "PWL") return {"t0", "v0", "t1", "v1"};
+    return {};
+}
+
+std::string wave_text(const std::string& type,
+                      const std::vector<std::string>& args) {
+    if (type == "DC") return {};
+    std::string s = type + "(";
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (i) s += ' ';
+        s += args[i];
+    }
+    s += ')';
+    return s;
+}
+
+} // namespace
+
 // A value editor: a number field plus an SI-suffix dropdown (top = largest,
 // descending, "(none)" between milli and kilo). Writes "<number><suffix>" into
 // `target` (e.g. 4.7 + k -> "4.7k").
@@ -439,6 +529,96 @@ void PropertiesPanel::add_value_row(const wxString& label, std::string* target,
     };
     ntc->Bind(wxEVT_TEXT, [commit](wxCommandEvent&) { commit(); });
     ch->Bind(wxEVT_CHOICE, [commit](wxCommandEvent&) { commit(); });
+}
+
+void PropertiesPanel::add_waveform_editor(syms::Component* comp) {
+    if (!comp) return;
+    SourceWaveSpec spec = parse_source_wave(comp->value_text);
+    std::vector<std::string> types = {"DC", "STEP", "PULSE", "SIN", "PWL"};
+    std::vector<wxString> labels = {"Constant / DC", "Step", "Pulse", "Sine",
+                                    "Piecewise linear"};
+    if (spec.custom) {
+        types.push_back("CUSTOM");
+        labels.push_back("Imported waveform");
+    }
+
+    auto* host = cards_host();
+    auto* card = new_card(this, "Waveform");
+    auto* ch = new wxChoice(card, wxID_ANY, wxDefaultPosition,
+                            wxSize(FromDIP(128), -1));
+    int sel = 0;
+    for (size_t i = 0; i < types.size(); ++i) {
+        ch->Append(labels[i]);
+        if (types[i] == spec.type) sel = int(i);
+    }
+    ch->SetSelection(sel);
+    card->GetSizer()->Add(ch, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(4));
+
+    if (spec.custom) {
+        auto* note = new wxStaticText(card, wxID_ANY,
+                                      "This imported waveform is kept as-is.");
+        note->SetForegroundColour(wxColour(115, 115, 120));
+        card->GetSizer()->Add(note, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(4));
+        card->Fit();
+        host->Add(card, 0, wxALL, FromDIP(4));
+        return;
+    }
+
+    // Keep the current arguments (or the type's defaults) and edit them one
+    // field at a time. The canonical waveform string is rebuilt after every
+    // edit, so the engine always sees the same syntax as the browser editor.
+    std::vector<std::string> args = wave_defaults(spec.type);
+    for (size_t i = 0; i < spec.args.size(); ++i) {
+        if (i >= args.size()) args.resize(i + 1);
+        args[i] = spec.args[i];
+    }
+    std::vector<wxString> field_labels;
+    if (spec.type == "PWL") {
+        for (size_t i = 0; i < args.size(); ++i) {
+            field_labels.push_back(wxString::Format(
+                "%s%zu", (i % 2) ? "v" : "t", i / 2));
+        }
+    } else {
+        field_labels = wave_labels(spec.type);
+        args.resize(field_labels.size());
+    }
+
+    auto shared_args = std::make_shared<std::vector<std::string>>(args);
+    auto set_wave = [this, comp, type = spec.type, shared_args]() {
+        if (rebuilding_) return;
+        comp->value_text = wave_text(type, *shared_args);
+        doc_->dirty = true;
+        if (on_edited) on_edited();
+    };
+
+    for (size_t i = 0; i < field_labels.size(); ++i) {
+        auto* row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(card, wxID_ANY, field_labels[i]), 0,
+                 wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+        auto* tc = new wxTextCtrl(card, wxID_ANY,
+                                  wxString::FromUTF8((*shared_args)[i]),
+                                  wxDefaultPosition, wxSize(FromDIP(90), -1));
+        row->Add(tc, 0, wxALIGN_CENTER_VERTICAL);
+        card->GetSizer()->Add(row, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(4));
+        tc->Bind(wxEVT_TEXT, [shared_args, i, tc, set_wave](wxCommandEvent&) {
+            (*shared_args)[i] = tc->GetValue().ToStdString();
+            set_wave();
+        });
+    }
+    card->Fit();
+    host->Add(card, 0, wxALL, FromDIP(4));
+
+    ch->Bind(wxEVT_CHOICE, [this, comp, ch, types](wxCommandEvent&) {
+        if (rebuilding_) return;
+        int i = ch->GetSelection();
+        if (i < 0 || i >= int(types.size())) return;
+        const std::string type = types[size_t(i)];
+        if (type == "CUSTOM") return;
+        comp->value_text = wave_text(type, wave_defaults(type));
+        doc_->dirty = true;
+        if (on_edited) on_edited();
+        CallAfter([this] { refresh(doc_, sel_); });
+    });
 }
 
 // Change a component's reference and rename every keyed map (placements) and
@@ -754,6 +934,7 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                 add_header("Source values");
                 add_value_row("DC", &comp->dc_text, unit);
                 add_value_row("AC", &comp->ac_text, unit);
+                add_waveform_editor(comp);
             }
 
             // Device model parameters (checkbox + mantissa/exponent). W and L
