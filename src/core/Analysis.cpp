@@ -4072,6 +4072,7 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
         const Component* source;
         SourceSine sine;
         double mag = 0.0, phase = 0.0, h0 = 0.0;
+        ex a0, a1, b1; // first-order transfer coefficients
     };
     std::vector<Term> terms;
     for (const auto& cc : c.comps) {
@@ -4086,6 +4087,21 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
         try {
             CardResult tfr = analyze_tf(c, tf);
             if (!tfr.has_transfer) return false;
+            ex ss = tfr.transfer.params.get("s");
+            const ex& np = tfr.transfer.pruned.num_poly;
+            const ex& dp = tfr.transfer.pruned.den_poly;
+            int nd = 0, dd = 0;
+            try {
+                nd = np.has(ss) ? np.degree(ss) : 0;
+                dd = dp.has(ss) ? dp.degree(ss) : 0;
+            } catch (...) {
+                return false;
+            }
+            if (dd != 1 || nd > 1) return false;
+            ex a0 = np.coeff(ss, 0);
+            ex a1 = nd == 1 ? np.coeff(ss, 1) : ex(0);
+            ex b1 = dp.coeff(ss, 1);
+            if (b1.is_zero()) return false;
             const double w = 2.0 * M_PI * sn.freq;
             const double db = syms::mag_db_at(tfr.transfer, w);
             const double ph = syms::phase_deg_at(tfr.transfer, w);
@@ -4098,7 +4114,7 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
                 h0 = 0.0;
             }
             terms.push_back({&cc, sn, std::pow(10.0, db / 20.0),
-                             ph * M_PI / 180.0, h0});
+                             ph * M_PI / 180.0, h0, a0, a1, b1});
         } catch (...) {
             return false;
         }
@@ -4117,38 +4133,28 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
     cr.time_label = s.output;
     cr.text = s.output + " steady-state sine";
 
-    std::string eq = s.output + "(t) = ";
-    std::string tex = "\\mathrm{" + s.output + "}(t) = ";
-    bool first = true;
-    for (const auto& t : terms) {
-        const double amp = t.sine.amplitude * t.mag;
-        const double dc = t.sine.offset * t.h0;
-        const double w = 2.0 * M_PI * t.sine.freq;
-        if (std::fabs(dc) > 1e-18) {
-            if (!first) eq += " + ";
-            if (!first) tex += " + ";
-            eq += eng::format_eng(dc, 6);
-            tex += eng::format_eng(dc, 6);
-            first = false;
-        }
-        if (amp != 0.0) {
-            const std::string ph =
-                eng::format_eng(t.phase, 6);
-            const std::string wstr = eng::format_eng(w, 6);
-            if (!first) { eq += " + "; tex += " + "; }
-            eq += eng::format_eng(amp, 6) + "*sin(" + wstr + "*t";
-            tex += eng::format_eng(amp, 6) + "\\sin(" + wstr + "t";
-            if (t.phase >= 0.0) { eq += " + " + ph; tex += " + " + ph; }
-            else { eq += " - " + ph.substr(1); tex += " - " + ph.substr(1); }
-            eq += ")";
-            tex += ")";
-            first = false;
-        }
+    ex t_sym = GiNaC::symbol("t");
+    ex total = 0;
+    for (size_t i = 0; i < terms.size(); ++i) {
+        const Term& t = terms[i];
+        const std::string omega_name =
+            terms.size() == 1 ? "omega" : ("omega_" + std::to_string(i + 1));
+        ex omega = GiNaC::symbol(omega_name);
+        ex u = t_sym; // steady-state assumption: no sine start-up delay
+        ex amp = GiNaC::sqrt(GiNaC::pow(t.a0, 2) +
+                             GiNaC::pow(t.a1 * omega, 2)) /
+                 GiNaC::sqrt(1 + GiNaC::pow(t.b1 * omega, 2));
+        ex phase;
+        if (t.a0.is_zero())
+            phase = ex(M_PI / 2) - GiNaC::atan(t.b1 * omega);
+        else
+            phase = GiNaC::atan(t.a1 * omega / t.a0) -
+                    GiNaC::atan(t.b1 * omega);
+        total += t.a0 * ex(t.sine.offset) +
+                 ex(t.sine.amplitude) * amp * GiNaC::sin(omega * u + phase);
     }
-    if (first) {
-        eq += "0";
-        tex += "0";
-    }
+    std::string eq = s.output + "(t) = " + pretty(total);
+    std::string tex = "\\mathrm{" + s.output + "}(t) = " + to_latex(total);
     cr.latex = tex;
     cr.latex_report = "\\text{Steady-state sine response}\\quad " + tex + "\n";
     cr.report =
@@ -4157,6 +4163,12 @@ bool analyze_sine_steady_state(const Circuit& c, const AnalysisSpec& s,
         "startup exponential is intentionally omitted.\n";
     cr.report += "f = " + eng::format_eng(terms.front().sine.freq, 6) +
                  " Hz\n";
+    for (size_t i = 0; i < terms.size(); ++i) {
+        const std::string omega_name =
+            terms.size() == 1 ? "omega" : ("omega_" + std::to_string(i + 1));
+        cr.report += "  " + omega_name + " = 2*pi*" +
+                     eng::format_eng(terms[i].sine.freq, 6) + " rad/s\n";
+    }
     for (const auto& t : terms) {
         cr.report += "  " + t.source->ref + ": |H| = " +
                      eng::format_eng(t.mag, 6) + ", phase = " +
