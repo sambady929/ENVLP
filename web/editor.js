@@ -54,6 +54,7 @@ const ED = {
   // grid on. Values start visible because they are part of the drawing.
   showGrid: false,
   showValues: true,
+  exportMode: false,     // draw a clean, HUD-free frame for image export
 };
 
 /* ------------------------------------------------------------ backend ---- */
@@ -199,7 +200,7 @@ function draw() {
   drawJunctions(ctx, doc);
   drawComponents(ctx, doc, 'foreground');
   drawLabels(ctx, doc);
-  drawShapeHandles(ctx);
+  if (!ED.exportMode) drawShapeHandles(ctx);
   if (ED.wireFrom) drawWirePreview(ctx);
   if (ED.arrowDraft) drawArrowDraft(ctx);
   if (ED.shapeDraft) drawShapeDraft(ctx);
@@ -207,7 +208,7 @@ function draw() {
   if (ED.labelQueue.length) drawPendingLabel(ctx);
 
   ctx.restore();
-  drawHud(ctx, W, H);
+  if (!ED.exportMode) drawHud(ctx, W, H);
 }
 
 // The net name that is waiting to be placed, hovering over the cursor with
@@ -988,6 +989,7 @@ function drawComponents(ctx, doc, wantLayer) {
   for (const c of list) {
     const art = ED.art && ED.art[c.kind];
     const selected = ED.selection.has(c.ref);
+    const ink = selected ? '#2f6fed' : (c.stroke || '#10141a');
     ctx.save();
     ctx.translate(c.x, c.y);
     // The document's positive rotation is counter-clockwise (the desktop and
@@ -1008,18 +1010,18 @@ function drawComponents(ctx, doc, wantLayer) {
       continue;
     }
     if (art) {
-      ctx.fillStyle = '#10141a';
+      ctx.fillStyle = ink;
       for (const f of art.fill) ctx.fill(f);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       for (const s of art.stroke) {
-        ctx.strokeStyle = selected ? '#2f6fed' : '#10141a';
+        ctx.strokeStyle = ink;
         ctx.lineWidth = s.w;
         ctx.stroke(s.p);
       }
       for (const t of art.text) {
         ctx.save();
-        ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+        ctx.fillStyle = ink;
         ctx.font = (t.b ? 'bold 15px ' : '12px ') + "Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
         ctx.textAlign = t.c ? 'center' : 'left';
         ctx.textBaseline = t.c ? 'middle' : 'alphabetic';
@@ -1060,7 +1062,7 @@ function drawComponents(ctx, doc, wantLayer) {
     const paras = displayParams(c);
     const cx = (box[0] + box[2]) / 2;
     const cy = (box[1] + box[3]) / 2;
-    ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+    ctx.fillStyle = ink;
     ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
     ctx.textAlign = 'center';
 
@@ -1093,21 +1095,21 @@ function drawComponents(ctx, doc, wantLayer) {
                                     : "11px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
             ctx.font = firstFont;
             const lw = ctx.measureText(first).width;
-            ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+            ctx.fillStyle = ink;
             drawComponentRef(ctx, c, cx - lw / 2 - 5, y, 'right', 'bottom');
           } else {
-            ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+            ctx.fillStyle = ink;
             drawComponentRef(ctx, c, cx, y, 'center', 'bottom');
           }
         }
         if (value) {
-          ctx.fillStyle = '#3a4150';
+          ctx.fillStyle = ink;
           ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
           drawValueText(ctx, c, value, cx, y, 'center', 'bottom');
           y -= 14;
         }
         if (paras.length) {
-          ctx.fillStyle = '#6b7284';
+          ctx.fillStyle = ink;
           ctx.font = "11px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
           for (const line of paras) {
             drawValueText(ctx, c, line, cx, y, 'center', 'bottom');
@@ -1124,10 +1126,10 @@ function drawComponents(ctx, doc, wantLayer) {
                                       : "11px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
               ctx.font = firstFont;
               const lw = ctx.measureText(first).width;
-              ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+              ctx.fillStyle = ink;
               drawComponentRef(ctx, c, cx - lw / 2 - 5, y, 'right', 'top');
             } else {
-              ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
+              ctx.fillStyle = ink;
               drawComponentRef(ctx, c, cx, y, 'center', 'top');
             }
           }
@@ -1143,13 +1145,13 @@ function drawComponents(ctx, doc, wantLayer) {
           drawComponentRef(ctx, c, cx, box[1] - refGap, 'center', 'bottom');
         }
         if (value) {
-          ctx.fillStyle = '#3a4150';
+          ctx.fillStyle = ink;
           ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
           drawValueText(ctx, c, value, cx, y, 'center', 'top');
           y += 14;
         }
         if (paras.length) {
-          ctx.fillStyle = '#6b7284';
+          ctx.fillStyle = ink;
           ctx.font = "11px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
           for (const line of paras) {
             drawValueText(ctx, c, line, cx, y, 'center', 'top');
@@ -1180,13 +1182,13 @@ function drawComponents(ctx, doc, wantLayer) {
         y = cy + (isAmp ? 7 : 1);
       }
       if (value) {
-        ctx.fillStyle = '#3a4150';
+        ctx.fillStyle = ink;
         ctx.font = "12px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
         drawValueText(ctx, c, value, x, y, align, 'top');
         y += 14;
       }
       if (paras.length) {
-        ctx.fillStyle = '#6b7284';
+        ctx.fillStyle = ink;
         ctx.font = "11px Helvetica Neue Condensed, HelveticaNeue-Condensed, Helvetica Condensed, Arial Narrow, Helvetica, Arial, sans-serif";
         for (const line of paras) {
           drawValueText(ctx, c, line, x, y, align, 'top');
@@ -2485,6 +2487,14 @@ function renderProps() {
       }
       return;
     }
+    const componentColor = document.createElement('input');
+    componentColor.type = 'color';
+    componentColor.value = c.stroke || '#10141a';
+    componentColor.title = 'Component colour';
+    componentColor.addEventListener('change', () =>
+      docSet([{ op: 'note', ref: ref, field: 'stroke',
+                value: componentColor.value }]));
+    row('Color', componentColor);
     // The value: the gain of an amplifier, the DC level of a source, the
     // resistance of a resistor -- the desktop names it the same way, and
     // edits it as a number plus an SI suffix.

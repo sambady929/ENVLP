@@ -231,8 +231,6 @@ Solved solve(const Circuit& circ, const AnalysisRequest& req) {
                 id += s * psym(*cp, "Cgd") * (vg - vd);
             if (cp->param_enabled("Cds"))
                 id += s * psym(*cp, "Cds") * (vd - vs);
-            if (cp->param_enabled("Cdb"))
-                id += s * psym(*cp, "Cdb") * (vd - vs);
             return id.normal();
         }
         if (cp->kind == Kind::NPN || cp->kind == Kind::PNP) {

@@ -181,7 +181,10 @@ void draw_pin_label(wxDC& dc, const syms::Component& c, const Placement& pl,
 // ---------------------------------------------------------------------------
 void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
                  bool selected) {
-    wxColour ink = selected ? kSel : kInk;
+    wxColour custom;
+    if (!selected && !c.note_stroke.empty())
+        custom = wxColour(wxString::FromUTF8(c.note_stroke));
+    wxColour ink = selected ? kSel : (custom.IsOk() ? custom : kInk);
     dc.SetPen(wxPen(ink, int(kWire)));
     dc.SetBrush(*wxTRANSPARENT_BRUSH);
 

@@ -847,8 +847,6 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
             ex cgs = reg_param(sys.params, c, "Cgs");
             ex cgd = reg_param(sys.params, c, "Cgd");
             ex cds = reg_param(sys.params, c, "Cds");
-            ex cdb = reg_param(sys.params, c, "Cdb");
-            ex csb = reg_param(sys.params, c, "Csb");
             // Per-polarity threshold: an NMOS enters +Vthn, a PMOS -Vthp (its
             // threshold is a positive magnitude). Vthn/Vthp are process values
             // shared by every device, so they are NOT per-device parameters.
@@ -948,8 +946,6 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
                     if (c.param_enabled("Cgs")) stamp_cap(G, S, cgs);
                     if (c.param_enabled("Cgd")) stamp_cap(G, D, cgd);
                     if (c.param_enabled("Cds")) stamp_cap(D, S, cds);
-                    if (c.param_enabled("Cdb")) stamp_cap(D, S, cdb);
-                    if (c.param_enabled("Csb")) stamp_cap(S, S, csb);
                 }
             }
             break;
@@ -1478,8 +1474,7 @@ std::vector<TimeConstant> open_circuit_time_constants(
         const std::string& n2 = cc.nodes.size() > 2 ? cc.nodes[2] : "0";
         if (pname == "Cgs" || pname == "Cpi") return {n1, n2};
         if (pname == "Cgd" || pname == "Cmu") return {n1, n0};
-        if (pname == "Cds" || pname == "Cdb") return {n0, n2};
-        if (pname == "Csb") return {n2, n2};
+        if (pname == "Cds") return {n0, n2};
         if (pname == "Cd") return {n0, n1};
         if (pname == "Cps") return {n0, n2};
         return {n0, n1};
@@ -1617,9 +1612,7 @@ std::vector<TimeConstant> open_circuit_time_constants(
             // Map the parasitic to its node pair (matches the MNA stamps).
             if (pd.name == "Cgs") { a = n1; b = n2; }        // G-S
             else if (pd.name == "Cgd") { a = n1; b = n0; }   // G-D
-            else if (pd.name == "Cds" || pd.name == "Cdb")
-                { a = n0; b = n2; }                          // D-S
-            else if (pd.name == "Csb") { a = n2; b = n2; }   // S-S (shunt)
+            else if (pd.name == "Cds") { a = n0; b = n2; }   // D-S
             else if (pd.name == "Cpi") { a = n1; b = n2; }   // B-E
             else if (pd.name == "Cmu") { a = n1; b = n0; }   // B-C
             else if (pd.name == "Cd") { a = n0; b = n1; }    // A-K

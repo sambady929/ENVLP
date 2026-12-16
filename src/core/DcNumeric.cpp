@@ -837,7 +837,6 @@ TransientResult solve_transient_numeric(const Circuit& c,
             add_cap("Cgs", G, S);
             add_cap("Cgd", G, D);
             add_cap("Cds", D, S);
-            add_cap("Cdb", D, S);
         }
     }
 

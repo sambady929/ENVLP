@@ -2402,6 +2402,9 @@ std::string Document::serialize() const {
               << " underline=\"" << xml_bool(c.note_underline) << "\"";
             if (c.note_align != "cc")
                 o << " text-align=\"" << xml_escape(c.note_align) << "\"";
+        } else if (c.note_stroke != "#10141a") {
+            // Electrical symbols carry one user ink colour (body + labels).
+            o << " stroke=\"" << xml_escape(c.note_stroke) << "\"";
         }
         if (!c.show_ref) o << " show-ref=\"false\"";
         if (c.show_value) o << " show-value=\"true\"";

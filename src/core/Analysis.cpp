@@ -247,7 +247,7 @@ bool eet_eligible(const Circuit& c, std::vector<EetElem>& elems) {
 
         // Device capacitances are two-terminal branches in the small-signal
         // model. Cgs, Cgd and Cds are enough for the common transistor stages;
-        // Cdb/Cpi/Cmu are also visible two-terminal branches.
+        // Cpi/Cmu are also visible two-terminal branches.
         auto add_cap = [&](const char* name, const std::string& a,
                            const std::string& b) {
             if (!cc.param_enabled(name)) return;
@@ -261,7 +261,6 @@ bool eet_eligible(const Circuit& c, std::vector<EetElem>& elems) {
                 add_cap("Cgs", cc.nodes[1], cc.nodes[2]);
                 add_cap("Cgd", cc.nodes[1], cc.nodes[0]);
                 add_cap("Cds", cc.nodes[0], cc.nodes[2]);
-                add_cap("Cdb", cc.nodes[0], cc.nodes[2]);
                 break;
             case Kind::NPN:
             case Kind::PNP:
@@ -2261,9 +2260,6 @@ void add_device_parasitics(Circuit& circ, const Component& orig,
         if (orig.param_enabled("Cds"))
             add_synth_passive(circ, Kind::C, param_symbol(orig, "Cds"),
                               nd[0], nd[2], orig.param_estimate("Cds"));
-        if (orig.param_enabled("Cdb"))
-            add_synth_passive(circ, Kind::C, param_symbol(orig, "Cdb"),
-                              nd[0], nd[2], orig.param_estimate("Cdb"));
         return;
     }
     if (orig.kind == Kind::NPN || orig.kind == Kind::PNP) {

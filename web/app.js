@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '166';
+const BUILD = '168';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -472,30 +472,87 @@ function downloadDataURL(name, url) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function exportSchematic(format) {
+function captureSchematicFrame() {
   const c = canvas();
-  if (!c || !c.width || !c.height) {
+  if (!c || !c.width || !c.height) return null;
+  const comps = (ED.doc.components || []).filter((x) => x.bbox);
+  if (!comps.length) return null;
+
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const include = (x, y) => {
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  };
+  for (const cpt of comps) {
+    const off = Math.max(Math.abs(Number(cpt.label_dx) || 0),
+                         Math.abs(Number(cpt.label_dy) || 0),
+                         Math.abs(Number(cpt.value_dx) || 0),
+                         Math.abs(Number(cpt.value_dy) || 0));
+    const pad = off > 0 ? off + 55 : 0;
+    include(cpt.bbox[0] - pad, cpt.bbox[1] - pad);
+    include(cpt.bbox[2] + pad, cpt.bbox[3] + pad);
+  }
+  for (const w of ED.doc.wires || [])
+    for (const p of w.pts || []) include(p[0], p[1]);
+  for (const l of ED.doc.labels || []) {
+    if (!Number.isFinite(l.x) || !Number.isFinite(l.y)) continue;
+    include(l.x - 30, l.y - 12);
+    include(l.x + 30, l.y + 12);
+  }
+  if (!isFinite(x0)) return null;
+
+  const oldZoom = ED.zoom;
+  const oldPan = { x: ED.pan.x, y: ED.pan.y };
+  const oldGrid = ED.showGrid;
+  const oldSelection = new Set(ED.selection);
+  const oldTool = ED.tool;
+  ED.exportMode = true;
+  ED.showGrid = false;
+  ED.selection.clear();
+  ED.tool = 'select';
+
+  const r = c.parentElement.getBoundingClientRect();
+  const pad = 55;
+  ED.zoom = Math.max(0.2, Math.min(3, Math.min(
+    (r.width - 2 * pad) / (x1 - x0 + 1),
+    (r.height - 2 * pad) / (y1 - y0 + 1))));
+  ED.pan.x = (r.width - (x0 + x1) * ED.zoom) / 2;
+  ED.pan.y = (r.height - (y0 + y1) * ED.zoom) / 2;
+  draw();
+  const png = c.toDataURL('image/png');
+  const jpg = c.toDataURL('image/jpeg', 0.92);
+
+  ED.exportMode = false;
+  ED.showGrid = oldGrid;
+  ED.zoom = oldZoom;
+  ED.pan.x = oldPan.x; ED.pan.y = oldPan.y;
+  ED.selection = oldSelection;
+  ED.tool = oldTool;
+  draw();
+  return { png, jpg, w: c.width, h: c.height };
+}
+
+function exportSchematic(format) {
+  const shot = captureSchematicFrame();
+  if (!shot) {
     setStatus('nothing to export', true);
     return;
   }
-  const png = c.toDataURL('image/png');
   if (format === 'png') {
-    downloadDataURL('schematic.png', png);
+    downloadDataURL('schematic.png', shot.png);
     return;
   }
   if (format === 'jpg' || format === 'jpeg') {
-    downloadDataURL('schematic.jpg', c.toDataURL('image/jpeg', 0.92));
+    downloadDataURL('schematic.jpg', shot.jpg);
     return;
   }
-  // SVG wrapper with the rendered frame embedded as an image. This keeps the
-  // exact canvas pixels (including MathJax-rendered labels) and opens in every
-  // vector/illustration tool as a valid standalone SVG.
-  const w = c.width, h = c.height;
+  // Standalone SVG with the auto-framed schematic rendered into it.
   const svg = '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    '<svg xmlns="http://www.w3.org/2000/svg" width="' + w +
-    '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
-    '<image width="' + w + '" height="' + h +
-    '" href="' + png + '"/></svg>\n';
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + shot.w +
+    '" height="' + shot.h + '" viewBox="0 0 ' + shot.w + ' ' +
+    shot.h + '">' +
+    '<image width="' + shot.w + '" height="' + shot.h +
+    '" href="' + shot.png + '"/></svg>\n';
   download('schematic.svg', svg, 'image/svg+xml');
 }
 
@@ -873,7 +930,13 @@ function bindPanel() {
   });
   $('add-latex').addEventListener('click', addLatexToCanvas);
   $('btn-export').addEventListener('click', () => {
-    exportSchematic(($('export-format') && $('export-format').value) || 'svg');
+    $('export-dialog').showModal();
+  });
+  $('export-cancel').addEventListener('click', () => $('export-dialog').close());
+  $('export-save').addEventListener('click', () => {
+    const choice = document.querySelector('input[name="export-format"]:checked');
+    $('export-dialog').close();
+    exportSchematic(choice ? choice.value : 'svg');
   });
   $('clear-results').addEventListener('click', () => {
     last = null;

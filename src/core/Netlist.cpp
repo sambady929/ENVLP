@@ -350,8 +350,6 @@ const std::vector<ParamDef>& param_defs(Kind k) {
         // Cds defaults to the same value as Cgd (see param_estimate); listed
         // right after Cgd so the editor reads Cgs / Cgd / Cds together.
         {"Cds", "20f", true, false, "F", "drain-source capacitance"},
-        {"Cdb", "20f", true, false, "F", "drain junction capacitance"},
-        {"Csb", "20f", true, false, "F", "source junction capacitance"},
         {"fcn", "10k", true, true, "Hz",
          "1/f noise corner frequency (flicker = thermal below this)"},
     };
@@ -364,8 +362,6 @@ const std::vector<ParamDef>& param_defs(Kind k) {
         {"Cgs", "100f", true, false, "F", "gate-source capacitance"},
         {"Cgd", "20f", true, false, "F", "gate-drain (Miller) capacitance"},
         {"Cds", "20f", true, false, "F", "drain-source capacitance"},
-        {"Cdb", "20f", true, false, "F", "drain junction capacitance"},
-        {"Csb", "20f", true, false, "F", "source junction capacitance"},
         {"fcn", "10k", true, true, "Hz",
          "1/f noise corner frequency (flicker = thermal below this)"},
     };
@@ -465,7 +461,7 @@ UnitClass param_unit_class(Kind k, const std::string& p) {
     if (p == "ro" || p == "rpi" || p == "rd" || p == "Rser" || p == "Rpar" ||
         p == "Rp" || p == "Rs")
         return UnitClass::Ohm;
-    if (p == "Cgs" || p == "Cgd" || p == "Cds" || p == "Cdb" || p == "Csb" ||
+    if (p == "Cgs" || p == "Cgd" || p == "Cds" ||
         p == "Cpi" || p == "Cmu" || p == "Cd" || p == "Cpar" || p == "Cps")
         return UnitClass::Farad;
     if (p == "Lser" || p == "Lp" || p == "Ls") return UnitClass::Henry;
