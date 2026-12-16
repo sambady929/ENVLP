@@ -212,7 +212,7 @@ function drawPendingLabel(ctx) {
   const name = ED.labelQueue[0];
   if (!name) return;
   ctx.save();
-  ctx.font = "bold 12px Tahoma, 'Segoe UI', sans-serif";
+  ctx.font = "12px Tahoma, 'Segoe UI', sans-serif";
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const w = ctx.measureText(name).width + 10;
@@ -539,29 +539,39 @@ function drawComponentRef(ctx, c, x, y, align, baseline) {
   const { prefix, suffix } = splitComponentRef(c);
   const size = Math.max(6, Math.min(72, Number(c.ref_font_size) || 16));
   const subSize = Math.max(6, size * 0.7);
-  const refFont = "italic bold " + size + "px Tahoma, 'Segoe UI', sans-serif";
-  const subFont = "italic bold " + subSize + "px Tahoma, 'Segoe UI', sans-serif";
-  if (!prefix || !suffix) {
-    ctx.textAlign = align;
-    ctx.textBaseline = baseline;
-    ctx.font = refFont;
-    ctx.fillText(prefix || suffix, x, y);
-    return;
-  }
-  ctx.font = refFont;
-  const pw = ctx.measureText(prefix).width;
+  // LTspice-style designators: upright Tahoma, with only the leading letter
+  // emphasised. The numeric/name suffix stays a normal-weight subscript.
+  const boldFont = "bold " + size + "px Tahoma, 'Segoe UI', sans-serif";
+  const normalFont = size + "px Tahoma, 'Segoe UI', sans-serif";
+  const subFont = subSize + "px Tahoma, 'Segoe UI', sans-serif";
+  const head = prefix || c.ref || '';
+  const first = head.charAt(0);
+  const rest = head.slice(1);
+  const tail = prefix ? suffix : '';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = baseline;
+  ctx.font = boldFont;
+  const wFirst = first ? ctx.measureText(first).width : 0;
+  ctx.font = normalFont;
+  const wRest = rest ? ctx.measureText(rest).width : 0;
   ctx.font = subFont;
-  const sw = ctx.measureText(suffix).width;
-  const total = pw + sw;
+  const wTail = tail ? ctx.measureText(tail).width : 0;
+  const total = wFirst + wRest + wTail;
   let start = x;
   if (align === 'center') start = x - total / 2;
   else if (align === 'right') start = x - total;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = baseline;
-  ctx.font = refFont;
-  ctx.fillText(prefix, start, y);
-  ctx.font = subFont;
-  ctx.fillText(suffix, start + pw, y + size * 0.22);
+  if (first) {
+    ctx.font = boldFont;
+    ctx.fillText(first, start, y);
+  }
+  if (rest) {
+    ctx.font = normalFont;
+    ctx.fillText(rest, start + wFirst, y);
+  }
+  if (tail) {
+    ctx.font = subFont;
+    ctx.fillText(tail, start + wFirst + wRest, y + size * 0.22);
+  }
 }
 
 // A free-standing notation text. The content is per component, so it is not
@@ -995,7 +1005,7 @@ function drawComponents(ctx, doc, wantLayer) {
     const cx = (box[0] + box[2]) / 2;
     const cy = (box[1] + box[3]) / 2;
     ctx.fillStyle = selected ? '#2f6fed' : '#10141a';
-    ctx.font = "italic bold 12px Tahoma, 'Segoe UI', sans-serif";
+    ctx.font = "12px Tahoma, 'Segoe UI', sans-serif";
     ctx.textAlign = 'center';
 
     if (isGnd) {
@@ -1149,7 +1159,7 @@ function drawComponents(ctx, doc, wantLayer) {
 }
 
 function drawLabels(ctx, doc) {
-  ctx.font = "bold 12px Tahoma, 'Segoe UI', sans-serif";
+  ctx.font = "12px Tahoma, 'Segoe UI', sans-serif";
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const l of doc.labels || []) {
@@ -1275,7 +1285,7 @@ function hitWireSeg(w) {
 // A net label under the cursor (so it can be selected and deleted).
 function hitLabel(w) {
   const ctx = canvas().getContext('2d');
-  ctx.font = "bold 12px Tahoma, 'Segoe UI', sans-serif";
+  ctx.font = "12px Tahoma, 'Segoe UI', sans-serif";
   for (let i = (ED.doc.labels || []).length - 1; i >= 0; --i) {
     const l = ED.doc.labels[i];
     const tw = ctx.measureText(l.name || '').width + 8;

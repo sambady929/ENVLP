@@ -186,14 +186,31 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         double fs = std::max(6, std::min(72, c.ref_font_size));
         wxFont f = base;
         f.SetPointSize(int(fs));
+        f.SetStyle(wxFONTSTYLE_NORMAL);
         f.SetWeight(wxFONTWEIGHT_BOLD);
+        f.SetFaceName("Tahoma");
+        wxFont fn = base;
+        fn.SetPointSize(int(fs));
+        fn.SetStyle(wxFONTSTYLE_NORMAL);
+        fn.SetWeight(wxFONTWEIGHT_NORMAL);
+        fn.SetFaceName("Tahoma");
         dc.SetFont(f);
-        wxString ref_text = "VDD";
-        wxSize rs = dc.GetTextExtent(ref_text);
+        const wxString first = "V", rest = "DD";
+        const wxSize fs_ts = dc.GetTextExtent(first);
+        dc.SetFont(fn);
+        const wxSize rs_ts = dc.GetTextExtent(rest);
+        const int width = fs_ts.x + rs_ts.x;
+        const int height = std::max(fs_ts.y, rs_ts.y);
         double cx = (bx0 + bx1) / 2.0;
         dc.SetTextForeground(kRefInk);
-        if (c.show_ref)
-            dc.DrawText(ref_text, wxPoint(int(cx - rs.x / 2.0), int(by0 - rs.y)));
+        if (c.show_ref) {
+            const int x = int(cx - width / 2.0);
+            const int y = int(by0 - height);
+            dc.SetFont(f);
+            dc.DrawText(first, wxPoint(x, y));
+            dc.SetFont(fn);
+            dc.DrawText(rest, wxPoint(x + fs_ts.x, y));
+        }
         dc.SetTextForeground(kRefInk);
         dc.SetFont(base);
         return;
@@ -206,15 +223,33 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     // each kind uses its own size instead of one fixed offset.
     double fs = std::max(6, std::min(72, c.ref_font_size));
 
-    wxFont ref_font = base;
-    ref_font.SetPointSize(int(fs));
-    ref_font.SetStyle(wxFONTSTYLE_ITALIC);
-    ref_font.SetWeight(wxFONTWEIGHT_BOLD);
-    dc.SetFont(ref_font);
+    wxFont ref_bold = base;
+    ref_bold.SetPointSize(int(fs));
+    ref_bold.SetStyle(wxFONTSTYLE_NORMAL);
+    ref_bold.SetWeight(wxFONTWEIGHT_BOLD);
+    ref_bold.SetFaceName("Tahoma");
+    wxFont ref_normal = base;
+    ref_normal.SetPointSize(int(fs));
+    ref_normal.SetStyle(wxFONTSTYLE_NORMAL);
+    ref_normal.SetWeight(wxFONTWEIGHT_NORMAL);
+    ref_normal.SetFaceName("Tahoma");
     dc.SetTextForeground(kRefInk);
     wxString ref_text = wxString::FromUTF8(c.ref);
-    wxSize ref_ts = dc.GetTextExtent(ref_text);
-    double lh = ref_ts.y;
+    const wxString ref_first = ref_text.Left(1);
+    const wxString ref_rest = ref_text.Mid(1);
+    dc.SetFont(ref_bold);
+    const wxSize first_ts = dc.GetTextExtent(ref_first);
+    dc.SetFont(ref_normal);
+    const wxSize rest_ts = dc.GetTextExtent(ref_rest);
+    const int ref_w = first_ts.x + rest_ts.x;
+    const int ref_h = std::max(first_ts.y, rest_ts.y);
+    auto draw_ref = [&](int x, int y) {
+        dc.SetFont(ref_bold);
+        dc.DrawText(ref_first, wxPoint(x, y));
+        dc.SetFont(ref_normal);
+        dc.DrawText(ref_rest, wxPoint(x + first_ts.x, y));
+    };
+    double lh = ref_h;
 
     // Only the kinds whose value is meaningful show it. A stale value on a
     // nullor / transistor / coupling marker must never leak onto the canvas.
@@ -281,8 +316,8 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         auto offs = pin_offsets(c.kind);
         if (offs.size() > 1) gate_below = transform_pt(offs[1], pl).second > 0.0;
         if (c.show_ref) {
-            double ry = gate_below ? (by0 - 4.0 - ref_ts.y) : (by1 + 4.0);
-            dc.DrawText(ref_text, wxPoint(int(cx - ref_ts.x / 2.0), int(ry)));
+            double ry = gate_below ? (by0 - 4.0 - ref_h) : (by1 + 4.0);
+            draw_ref(int(cx - ref_w / 2.0), int(ry));
         }
         dc.SetFont(base);
         return;
@@ -290,8 +325,7 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
 
     if (horizontal) {
         if (c.show_ref)
-            dc.DrawText(ref_text,
-                        wxPoint(int(cx - ref_ts.x / 2.0), int(by0 - gap - lh)));
+            draw_ref(int(cx - ref_w / 2.0), int(by0 - gap - lh));
         if (!val_text.IsEmpty()) {
             wxFont val_font = base;
             val_font.SetPointSize(int(fs));
@@ -305,7 +339,7 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
             marker_y = vy;
             dc.SetTextForeground(kRefInk);
         } else {
-            marker_x = cx + ref_ts.x / 2.0 + 2.0;
+            marker_x = cx + ref_w / 2.0 + 2.0;
             marker_y = by0 - gap - lh;
         }
     } else {
@@ -322,13 +356,12 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
                 Pt g = transform_pt(offs[1], pl); // gate offset in world frame
                 // Gate on the right -> label on the left (and vice versa).
                 if (g.first > 0.0) {
-                    tx = bx0 - gap - ref_ts.x;
+                    tx = bx0 - gap - ref_w;
                     left_labels = true;
                 }
             }
         }
-        if (c.show_ref)
-            dc.DrawText(ref_text, wxPoint(int(tx), int(stack_y)));
+        if (c.show_ref) draw_ref(int(tx), int(stack_y));
         if (!val_text.IsEmpty()) {
             wxFont val_font = base;
             val_font.SetPointSize(int(fs));
