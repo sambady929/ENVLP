@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '176';
+const BUILD = '177';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -568,9 +568,46 @@ function captureSchematicFrame() {
   ED.pan.x = (target.width - (x0 + x1) * scale) / 2;
   ED.pan.y = (target.height - (y0 + y1) * scale) / 2;
   draw();
-  const png = target.toDataURL('image/png');
-  const jpg = target.toDataURL('image/jpeg', 0.92);
-  const w = target.width, h = target.height;
+
+  let png, jpg, w, h;
+  const probe = target.getContext('2d').getImageData(0, 0, 1, 1).data;
+  if (probe[3] === 0) {
+    // Compatibility fallback for a cached/older editor.js that does not know
+    // about the offscreen render target: capture the main canvas instead and
+    // crop it to the circuit.
+    ED.renderTarget = null;
+    const main = canvas();
+    const r = main.parentElement.getBoundingClientRect();
+    const fit = Math.max(0.2, Math.min(3, Math.min(
+      (r.width - 2 * worldPad) / Math.max(1, x1 - x0),
+      (r.height - 2 * worldPad) / Math.max(1, y1 - y0))));
+    ED.zoom = fit;
+    ED.pan.x = (r.width - (x0 + x1) * fit) / 2;
+    ED.pan.y = (r.height - (y0 + y1) * fit) / 2;
+    draw();
+    const dpr = main.clientWidth ? main.width / main.clientWidth : 1;
+    const m = Math.max(10, Math.round(14 * dpr));
+    const px0 = Math.max(0, Math.floor((x0 * ED.zoom + ED.pan.x) * dpr) - m);
+    const py0 = Math.max(0, Math.floor((y0 * ED.zoom + ED.pan.y) * dpr) - m);
+    const px1 = Math.min(main.width,
+                         Math.ceil((x1 * ED.zoom + ED.pan.x) * dpr) + m);
+    const py1 = Math.min(main.height,
+                         Math.ceil((y1 * ED.zoom + ED.pan.y) * dpr) + m);
+    w = Math.max(1, px1 - px0);
+    h = Math.max(1, py1 - py0);
+    const crop = document.createElement('canvas');
+    crop.width = w; crop.height = h;
+    const cg = crop.getContext('2d');
+    cg.fillStyle = '#fff'; cg.fillRect(0, 0, w, h);
+    cg.drawImage(main, px0, py0, w, h, 0, 0, w, h);
+    png = crop.toDataURL('image/png');
+    jpg = crop.toDataURL('image/jpeg', 0.92);
+  } else {
+    png = target.toDataURL('image/png');
+    jpg = target.toDataURL('image/jpeg', 0.92);
+    w = target.width;
+    h = target.height;
+  }
 
   ED.renderTarget = null;
   ED.exportMode = false;
