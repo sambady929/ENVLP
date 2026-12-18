@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '174';
+const BUILD = '175';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -488,9 +488,9 @@ async function saveBlob(name, blob, mime, ext) {
   a.download = name;
   document.body.appendChild(a);
   a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+  setTimeout(() => a.remove(), 10000);
   setStatus('exporting ' + name);
+  return objectUrl;
 }
 
 function downloadDataURL(name, url) {
@@ -587,17 +587,17 @@ async function exportSchematic(format) {
   const shot = captureSchematicFrame();
   if (!shot) {
     setStatus('nothing to export', true);
-    return;
+    return null;
   }
   if (format === 'png') {
-    await saveBlob('schematic.png', blobFromDataURL(shot.png),
-                   'image/png', 'png');
-    return;
+    const url = await saveBlob('schematic.png', blobFromDataURL(shot.png),
+                               'image/png', 'png');
+    return { name: 'schematic.png', url, preview: shot.png };
   }
   if (format === 'jpg' || format === 'jpeg') {
-    await saveBlob('schematic.jpg', blobFromDataURL(shot.jpg),
-                   'image/jpeg', 'jpg');
-    return;
+    const url = await saveBlob('schematic.jpg', blobFromDataURL(shot.jpg),
+                               'image/jpeg', 'jpg');
+    return { name: 'schematic.jpg', url, preview: shot.jpg };
   }
   // Standalone SVG with the auto-framed schematic rendered into it.
   const svg = '<?xml version="1.0" encoding="UTF-8"?>\n' +
@@ -606,9 +606,10 @@ async function exportSchematic(format) {
     shot.h + '">' +
     '<image width="' + shot.w + '" height="' + shot.h +
     '" href="' + shot.png + '"/></svg>\n';
-  await saveBlob('schematic.svg',
-                 new Blob([svg], { type: 'image/svg+xml' }),
-                 'image/svg+xml', 'svg');
+  const url = await saveBlob('schematic.svg',
+                             new Blob([svg], { type: 'image/svg+xml' }),
+                             'image/svg+xml', 'svg');
+  return { name: 'schematic.svg', url, preview: shot.png };
 }
 
 function addLatexToCanvas() {
@@ -991,10 +992,32 @@ function bindPanel() {
     $('export-dialog').showModal();
   });
   $('export-cancel').addEventListener('click', () => $('export-dialog').close());
-  $('export-save').addEventListener('click', () => {
+  $('export-save').addEventListener('click', async () => {
     const choice = document.querySelector('input[name="export-format"]:checked');
-    $('export-dialog').close();
-    exportSchematic(choice ? choice.value : 'svg');
+    const result = await exportSchematic(choice ? choice.value : 'svg');
+    if (!result) return;
+    // Keep a visible preview and a direct user-clickable download link as a
+    // fallback for browsers that suppress programmatic downloads.
+    const box = $('export-preview');
+    box.hidden = false;
+    box.innerHTML = '';
+    const img = document.createElement('img');
+    img.src = result.preview;
+    img.alt = 'Exported schematic preview';
+    img.style.maxWidth = '100%';
+    img.style.border = '1px solid var(--border)';
+    img.style.borderRadius = '6px';
+    const row = document.createElement('div');
+    row.className = 'inline';
+    row.style.marginTop = '8px';
+    const link = document.createElement('a');
+    link.href = result.url;
+    link.download = result.name;
+    link.textContent = 'Download ' + result.name;
+    link.className = 'ghost';
+    row.appendChild(link);
+    box.appendChild(img);
+    box.appendChild(row);
   });
   $('clear-results').addEventListener('click', () => {
     last = null;
