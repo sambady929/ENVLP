@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '172';
+const BUILD = '174';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -466,7 +466,9 @@ window.addEventListener('resize', () => {
 /* ----------------------------------------------------------- the exports --- */
 function blobFromDataURL(url) {
   const comma = url.indexOf(',');
-  const mime = comma > 5 ? url.slice(5, comma) : 'application/octet-stream';
+  const mime = comma > 5
+    ? url.slice(5, comma).split(';')[0]
+    : 'application/octet-stream';
   const binary = atob(url.slice(comma + 1));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
@@ -474,24 +476,12 @@ function blobFromDataURL(url) {
 }
 
 async function saveBlob(name, blob, mime, ext) {
-  if (window.showSaveFilePicker) {
-    try {
-      const handle = await window.showSaveFilePicker({
-        suggestedName: name,
-        types: [{
-          description: 'Schematic image',
-          accept: { [mime]: ['.' + ext] },
-        }],
-      });
-      const writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      return;
-    } catch (e) {
-      if (e && e.name === 'AbortError') return;
-      // Fall through to the download path if the picker is unavailable.
-    }
-  }
+  // A Blob URL + anchor download is the one path that works consistently in
+  // Chrome, Firefox, Edge and Safari. The File System Access picker rejects
+  // in embedded/restricted contexts and could leave the user with no file at
+  // all, so use the normal browser download/save flow here.
+  void mime;
+  void ext;
   const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objectUrl;
@@ -499,7 +489,8 @@ async function saveBlob(name, blob, mime, ext) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+  setStatus('exporting ' + name);
 }
 
 function downloadDataURL(name, url) {
