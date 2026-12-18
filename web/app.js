@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '177';
+const BUILD = '178';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -1409,3 +1409,68 @@ function frameAll() {
   ED.pan.y = (r.height - (y0 + y1) * ED.zoom) / 2;
   draw();
 }
+
+/* ---------------------------------------------------------- agent API ---- */
+// A small, stable surface for an AI agent/browser automation to create and
+// inspect schematics. The same canonical .envlp XML is used everywhere.
+window.envlp = {
+  version: BUILD,
+
+  // Load an XML .envlp/.scx document.
+  open(xml, opts = {}) {
+    docOpen(xml || '');
+    if (opts.frame !== false) frameAll();
+    return ED.doc;
+  },
+
+  // Apply editor operations (add/value/wire/move/param/...); returns geometry.
+  apply(ops) {
+    docSet(Array.isArray(ops) ? ops : [ops]);
+    return ED.doc;
+  },
+
+  // Canonical XML text ready to write to disk or feed back into open().
+  serialize() {
+    return docSerialize();
+  },
+
+  // Trigger the normal browser download (or use serialize() with Playwright).
+  save(name) {
+    const filename = name || 'schematic.envlp';
+    download(filename, docSerialize(), 'application/xml');
+    return filename;
+  },
+
+  // Run an analysis without changing the visible controls. Overrides accept
+  // the same fields as options(), e.g. {kind:'Transient', output:'V(out)'}.
+  analyze(overrides = {}) {
+    const opt = Object.assign(options(), overrides);
+    const res = JSON.parse(callStr2('envlp_run', docSerialize(),
+                                    JSON.stringify(opt)));
+    if (res.ok) {
+      last = res;
+      hasRun = true;
+      render(res);
+    }
+    return res;
+  },
+
+  // Last analysis result and current document geometry.
+  result() { return last; },
+  document() { return ED.doc; },
+
+  // Return an image data URL / SVG text without downloading it.
+  image(format = 'png') {
+    const shot = captureSchematicFrame();
+    if (!shot) return null;
+    if (format === 'jpg' || format === 'jpeg') return shot.jpg;
+    if (format === 'svg') {
+      return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<svg xmlns="http://www.w3.org/2000/svg" width="' + shot.w +
+        '" height="' + shot.h + '" viewBox="0 0 ' + shot.w + ' ' +
+        shot.h + '"><image width="' + shot.w + '" height="' + shot.h +
+        '" href="' + shot.png + '"/></svg>\n';
+    }
+    return shot.png;
+  },
+};
