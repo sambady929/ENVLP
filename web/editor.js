@@ -55,6 +55,7 @@ const ED = {
   showGrid: false,
   showValues: true,
   exportMode: false,     // draw a clean, HUD-free frame for image export
+  renderTarget: null,    // optional offscreen canvas used by image export
 };
 
 /* ------------------------------------------------------------ backend ---- */
@@ -175,9 +176,9 @@ function buildArt() {
 }
 
 function draw() {
-  const c = canvas();
+  const c = ED.renderTarget || canvas();
   if (!c) return;
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = ED.renderTarget ? 1 : (window.devicePixelRatio || 1);
   const ctx = c.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const W = c.width / dpr, H = c.height / dpr;
