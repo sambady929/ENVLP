@@ -113,6 +113,31 @@ if (Test-Path $wv2) {
 } else {
     Write-Warning "WebView2Loader.dll not found; the Math tab will fall back to the built-in renderer"
 }
+# The application icon, also used as the window/taskbar icon on platforms with
+# no icon resource.
+$icon = "resources/ENVLP.png"
+if (Test-Path $icon) {
+    Copy-Item $icon $outDir
+}
+
+# --- the browser build ------------------------------------------------------
+# The same engine compiled to WebAssembly, ready to be uploaded to a website
+# (see web/README.md). It is a separate, static copy of the app.
+if (Test-Path "web/envlp.js") {
+    $webOut = Join-Path $outDir "web"
+    if (Test-Path $webOut) { Remove-Item $webOut -Recurse -Force }
+    New-Item -ItemType Directory -Path $webOut -Force | Out-Null
+    foreach ($f in @("index.html", "style.css", "app.js", "editor.js",
+                     "envlp.js", "envlp.wasm", "README.md")) {
+        $p = Join-Path "web" $f
+        if (Test-Path $p) { Copy-Item $p $webOut }
+    }
+    foreach ($d in @("mathjax", "plotly", "examples")) {
+        $p = Join-Path "web" $d
+        if (Test-Path $p) { Copy-Item $p (Join-Path $webOut $d) -Recurse }
+    }
+    Copy-Item "web/wordpress" (Join-Path $webOut "wordpress") -Recurse -ErrorAction SilentlyContinue
+}
 
 # --- optional signing -------------------------------------------------------
 # Pass -Pfx (and -Password) or -Cert/-Key to Authenticode-sign ENVLP.exe. A
@@ -125,7 +150,9 @@ if ($Pfx -or $Cert) {
     if ($Password) { $signArgs += @("-Password", $Password) }
     if ($Cert)  { $signArgs += @("-Cert", $Cert) }
     if ($Key)   { $signArgs += @("-Key", $Key) }
-    powershell -ExecutionPolicy Bypass -File @signArgs
+    # signArgs already begins with "-File tools/sign.ps1 ...": passing -File
+    # again here made powershell.exe treat the second -File as the script path.
+    powershell -ExecutionPolicy Bypass @signArgs
     if ($LASTEXITCODE -ne 0) { throw "signing failed" }
 }
 
@@ -144,15 +171,19 @@ GUI/maths libraries ship in this folder. You can copy it to a USB stick.
   ENVLP.exe        the program
   *.dll            bundled runtimes (wxWidgets, GiNaC, CLN/GMP, Lua, MinGW)
   WebView2Loader.dll  lets the app use the Chromium (WebView2) web view
+  ENVLP.png        the application icon
   mathjax/         MathJax typesetting engine for the "Results" tab
-  examples/        example schematics (*.scx)
+  examples/        example schematics (*.envlp and legacy *.scx)
+  web/             the same engine compiled to WebAssembly: upload this
+                   directory to a web server to run ENVLP in the browser
+                   (see web/README.md for the deployment notes)
 
 Notes
 -----
 * The typeset "Results" tab uses the Microsoft Edge WebView2 runtime, which
   is already present on Windows 10/11. On a machine without it, use the
   "Results (Text)" tab; everything else works normally.
-* Circuit files use the .scx text format.
+* Circuit files use the .envlp XML text format. Legacy .scx files still open.
 * MathJax (mathjax/) is (c) The MathJax Consortium, licensed under Apache-2.0.
 * WebView2Loader.dll is (c) Microsoft, distributed under the WebView2 SDK
   license.
@@ -162,3 +193,11 @@ Set-Content -Path (Join-Path $outDir "README.txt") -Value $readme
 $size = (Get-ChildItem $outDir -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("Wrote {0}  ({1} files, {2:N1} MB)" -f $outDir,
             (Get-ChildItem $outDir -Recurse -File).Count, ($size / 1MB))
+
+# --- the zip ----------------------------------------------------------------
+# One file to upload or attach to a release.
+$zip = Join-Path $DistDir "ENVLP-$ver-win64.zip"
+if (Test-Path $zip) { Remove-Item $zip -Force }
+Compress-Archive -Path (Join-Path $outDir "*") -DestinationPath $zip -CompressionLevel Optimal
+$zipSize = (Get-Item $zip).Length
+Write-Host ("Wrote {0}  ({1:N1} MB)" -f $zip, ($zipSize / 1MB))

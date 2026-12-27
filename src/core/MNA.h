@@ -76,37 +76,8 @@ MnaSystem build_mna(const Circuit& c, const std::string& input_ref,
 // so the structural series fold is identical (a mismatched fold would break the
 // time-constant/denominator identity).
 std::vector<TimeConstant> open_circuit_time_constants(
-    const Circuit& c, const std::string& input_ref, ParamTable& params);
-std::vector<TimeConstant> open_circuit_time_constants(
-    const Circuit& c, const std::string& input_ref, ParamTable& params,
+    const Circuit& c, ParamTable& params,
     const std::set<std::string>& used_nodes);
-
-// Zero-value (open-circuit) time-constant computation. For the network with
-// every independent source zeroed, a test current is injected across one
-// reactive element's terminals to read the resistance it sees; the element's
-// time constant is R*C (capacitor) or L/R (inductor). `open_caps` names the
-// capacitor symbols left open (all of them except the one under test) and
-// `short_inds` the inductor refs replaced by a short.
-struct MnaOctc {
-    std::set<std::string> open_caps;   // capacitor symbol names to omit
-    std::set<std::string> short_inds;  // inductor refs replaced by a short
-    std::string inj_a, inj_b;          // nodes the 1A test current flows between
-    GiNaC::ex test = GiNaC::ex(1);     // injected current
-    std::string probe_node;            // node whose voltage is the resistance
-};
-
-// Return-ratio test mode (Rosenstark): all independent sources are zeroed and
-// the reference amplifier's output branch is driven by a fixed test voltage,
-// with the amplifier's control coupling and gain-bandwidth pole removed. The
-// returned control-port voltage is then the feedback factor beta, and the
-// return ratio is T = A(s)*beta. This never breaks the loop -- it is a
-// stamp-level substitution.
-struct MnaTest {
-    std::string amp_ref;         // reference amplifier component
-    GiNaC::ex value = GiNaC::ex(1); // test voltage applied at the output
-};
-MnaSystem build_mna(const Circuit& c, const std::string& input_ref,
-                    const MnaTest* test);
 
 // Register a device parameter symbol and return the expression to use in the
 // matrices. For a mirrored device this is NOT an independent symbol: it is the

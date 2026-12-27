@@ -555,14 +555,18 @@ bool Document::merge_collinear(int i, int j) {
     };
     double best0 = 1e9, best1 = 1e9;
     WireEnd e0, e1;
-    consider_end(proj(A.pts[0]), A.a, u0, best0, e0);
-    consider_end(proj(A.pts[1]), A.b, u0, best0, e0);
-    consider_end(proj(B.pts[0]), B.a, u0, best0, e0);
-    consider_end(proj(B.pts[1]), B.b, u0, best0, e0);
-    consider_end(proj(A.pts[0]), A.a, u1, best1, e1);
-    consider_end(proj(A.pts[1]), A.b, u1, best1, e1);
-    consider_end(proj(B.pts[0]), B.a, u1, best1, e1);
-    consider_end(proj(B.pts[1]), B.b, u1, best1, e1);
+    // The end bindings live at pts.front()/pts.back() -- NOT at pts[1], which
+    // is an interior vertex on a straight wire carrying merged pin vertices
+    // (three or more collinear points). Pairing A.b with pts[1] would place
+    // the binding at the wrong coordinate.
+    consider_end(proj(A.pts.front()), A.a, u0, best0, e0);
+    consider_end(proj(A.pts.back()), A.b, u0, best0, e0);
+    consider_end(proj(B.pts.front()), B.a, u0, best0, e0);
+    consider_end(proj(B.pts.back()), B.b, u0, best0, e0);
+    consider_end(proj(A.pts.front()), A.a, u1, best1, e1);
+    consider_end(proj(A.pts.back()), A.b, u1, best1, e1);
+    consider_end(proj(B.pts.front()), B.a, u1, best1, e1);
+    consider_end(proj(B.pts.back()), B.b, u1, best1, e1);
     auto consider_interior_pins = [&](const Wire& w) {
         for (const auto& pp : w.pin_points) {
             if (pp.waypoint < 0 || pp.waypoint >= int(w.waypoints.size()))
@@ -587,10 +591,10 @@ bool Document::merge_collinear(int i, int j) {
                 return;
         pins.push_back({t, e});
     };
-    add_pin(proj(A.pts[0]), A.a);
-    add_pin(proj(A.pts[1]), A.b);
-    add_pin(proj(B.pts[0]), B.a);
-    add_pin(proj(B.pts[1]), B.b);
+    add_pin(proj(A.pts.front()), A.a);
+    add_pin(proj(A.pts.back()), A.b);
+    add_pin(proj(B.pts.front()), B.a);
+    add_pin(proj(B.pts.back()), B.b);
     auto carry_pins = [&](const Wire& w) {
         for (const auto& pp : w.pin_points) {
             if (pp.waypoint < 0 || pp.waypoint >= int(w.waypoints.size()))
@@ -752,7 +756,18 @@ bool Document::trim_corner_overlap(int i, int j) {
             B.waypoints.assign(B.pts.begin() + 1, B.pts.end() - 1);
         else
             B.waypoints.clear();
-        B.pin_points.clear();
+        // Re-index the interior pin bindings that survived the trim: old
+        // waypoint k referenced old pts k+1, so the survivors shift by c;
+        // bindings on the trimmed run or on the new front end drop out (the
+        // caller re-binds the ends right after).
+        for (auto& pp : B.pin_points)
+            pp.waypoint = (pp.waypoint >= c) ? pp.waypoint - c : -1;
+        B.pin_points.erase(
+            std::remove_if(B.pin_points.begin(), B.pin_points.end(),
+                           [](const Wire::PinPoint& pp) {
+                               return pp.waypoint < 0;
+                           }),
+            B.pin_points.end());
         recompute_labels();
         dirty = true;
         return true;
@@ -774,7 +789,17 @@ bool Document::trim_corner_overlap(int i, int j) {
             B.waypoints.assign(B.pts.begin() + 1, B.pts.end() - 1);
         else
             B.waypoints.clear();
-        B.pin_points.clear();
+        // Same re-index for the back trim: the tail was erased, so only the
+        // waypoints strictly before the new back end (index c) survive; the
+        // rest drop out (the caller re-binds the ends right after).
+        for (auto& pp : B.pin_points)
+            if (pp.waypoint > c - 2) pp.waypoint = -1;
+        B.pin_points.erase(
+            std::remove_if(B.pin_points.begin(), B.pin_points.end(),
+                           [](const Wire::PinPoint& pp) {
+                               return pp.waypoint < 0;
+                           }),
+            B.pin_points.end());
         recompute_labels();
         dirty = true;
         return true;
@@ -1428,7 +1453,15 @@ namespace {
 // Orthogonalise a polyline: replace every diagonal segment with two axis-
 // aligned legs joined at a corner. Same rule as the canvas uses, so the
 // model-level sync and the interactive drag agree.
-void ortho_fix_pts(std::vector<Pt>& pts) {
+//
+// When `other_segs` (the segments of OTHER wires) is given, a corner choice
+// that lands on another wire's middle is rejected: such a corner would read
+// as a solder-dot T-junction the user never drew, and dragging a component
+// through its wires would otherwise sprinkle stray dots (and near-connections)
+// across the sheet. If both corners are unusable the diagonal is left as-is;
+// the next drag of the same component re-resolves the shape.
+void ortho_fix_pts(std::vector<Pt>& pts,
+                   const std::vector<std::pair<Pt, Pt>>* other_segs = nullptr) {
     if (pts.size() < 2) return;
     std::vector<Pt> out;
     out.push_back(pts[0]);
@@ -1436,6 +1469,27 @@ void ortho_fix_pts(std::vector<Pt>& pts) {
     auto eq = [](Pt a, Pt b) {
         return std::fabs(a.first - b.first) < 1e-9 &&
                std::fabs(a.second - b.second) < 1e-9;
+    };
+    // Does p lie strictly inside one of the other wires' segments? Endpoint
+    // proximity is not a hit: two wires meeting at a point is a corner or a
+    // join, not a stray T.
+    auto seg_hits = [&](Pt p) {
+        if (!other_segs) return false;
+        for (const auto& s : *other_segs) {
+            if (std::hypot(s.first.first - p.first, s.first.second - p.second) <= 1.0 ||
+                std::hypot(s.second.first - p.first, s.second.second - p.second) <= 1.0)
+                continue;
+            double vx = s.second.first - s.first.first,
+                   vy = s.second.second - s.first.second;
+            double L2 = vx * vx + vy * vy;
+            if (L2 < 1e-9) continue;
+            double t = ((p.first - s.first.first) * vx +
+                        (p.second - s.first.second) * vy) / L2;
+            if (t <= 0.0 || t >= 1.0) continue;
+            double px = s.first.first + t * vx, py = s.first.second + t * vy;
+            if (std::hypot(p.first - px, p.second - py) <= 1.0) return true;
+        }
+        return false;
     };
     for (size_t i = 0; i + 1 < pts.size(); ++i) {
         Pt a = pts[i], b = pts[i + 1];
@@ -1450,7 +1504,7 @@ void ortho_fix_pts(std::vector<Pt>& pts) {
         Pt c2{a.first, b.second};
         Pt next = (i + 2 < pts.size()) ? pts[i + 2] : b;
         auto bad = [&](Pt c) {
-            return eq(c, next) || eq(c, a) || eq(c, b);
+            return eq(c, next) || eq(c, a) || eq(c, b) || seg_hits(c);
         };
         bool c1_bad = bad(c1), c2_bad = bad(c2);
         if (c1_bad && c2_bad) { out.push_back(b); prev_h = false; continue; }
@@ -1487,6 +1541,29 @@ void Document::bind_wire_ends(Wire& w) const {
     // that looks (and electrically is) connected to a pin stays put when the
     // component is dragged and the connection silently breaks.
     auto bind_one = [&](bool start) {
+        WireEnd& cur = start ? w.a : w.b;
+        // A declared pin end is intent, not a guess: the editor API's wire
+        // op carries the ref/pin the caller named, and merged or loaded
+        // wires carry their saved bindings. Keep those and snap the route's
+        // endpoint onto the pin; only un-declared ends are guessed from
+        // coordinates. (Re-binding a declared end by proximity used to drop
+        // it whenever the coordinates lagged the pin, leaving the wire
+        // electrically unconnected.)
+        if (cur.kind == WireEnd::Kind::Pin) {
+            const syms::Component* c = circuit.find(cur.ref);
+            auto pl = c ? placements.find(cur.ref) : placements.end();
+            if (!c || pl == placements.end() || cur.pin < 0 ||
+                cur.pin >= int(pin_offsets(c->kind).size())) {
+                WireEnd e;
+                e.kind = WireEnd::Kind::Free;
+                cur = e;
+            } else {
+                Pt pw = pin_world(*c, pl->second, cur.pin);
+                if (start) w.pts.front() = pw;
+                else w.pts.back() = pw;
+            }
+            return;
+        }
         Pt p = start ? w.pts.front() : w.pts.back();
         for (const auto& c : circuit.comps) {
             auto pl = placements.find(c.ref);
@@ -1514,7 +1591,18 @@ void Document::bind_wire_ends(Wire& w) const {
 }
 
 void Document::sync_wire_endpoints() {
-    for (auto& w : wires) {
+    // Segments of every wire, tagged with their owner. The orthogonaliser
+    // below avoids placing a corner on another wire's middle (that would
+    // read as an un-drawn T-junction); only wires that actually grew a
+    // diagonal leg pay for the filtered copy.
+    struct OwnedSeg { Pt a, b; int owner; };
+    std::vector<OwnedSeg> all_segs;
+    for (size_t i = 0; i < wires.size(); ++i)
+        for (size_t k = 1; k < wires[i].pts.size(); ++k)
+            all_segs.push_back({wires[i].pts[k - 1], wires[i].pts[k], int(i)});
+
+    for (size_t wi = 0; wi < wires.size(); ++wi) {
+        Wire& w = wires[wi];
         if (w.pts.size() < 2) continue;
         // Interior pin points: a merged wire can pass through a pin between
         // its two ends. Move those waypoints with the component. A waypoint
@@ -1626,8 +1714,22 @@ void Document::sync_wire_endpoints() {
             return mark;
         };
         // Orthogonalise the end legs (waypoints are grid points, so the
-        // interior legs they form are usually already axis-aligned).
-        ortho_fix_pts(rebuilt);
+        // interior legs they form are usually already axis-aligned). A wire
+        // that grew a diagonal leg gets the wire-aware corner placer: the
+        // corner must not land on another wire's middle, or the drag leaves
+        // a solder dot behind that the user never drew.
+        bool has_diag = false;
+        for (size_t k = 1; k < rebuilt.size() && !has_diag; ++k)
+            if (!(std::fabs(rebuilt[k].first - rebuilt[k - 1].first) < 1e-9 ||
+                  std::fabs(rebuilt[k].second - rebuilt[k - 1].second) < 1e-9))
+                has_diag = true;
+        std::vector<std::pair<Pt, Pt>> others;
+        if (has_diag && !all_segs.empty()) {
+            others.reserve(all_segs.size());
+            for (const auto& s : all_segs)
+                if (s.owner != int(wi)) others.push_back({s.a, s.b});
+        }
+        ortho_fix_pts(rebuilt, has_diag ? &others : nullptr);
         std::vector<bool> pinned = mark_pinned(rebuilt);
         // Drop bends that became collinear with their neighbours, except the
         // pins.
@@ -3126,6 +3228,19 @@ std::string asc_unquote(std::string s) {
     return s;
 }
 
+// The bare symbol name: drop the library path and the .asy suffix, exactly
+// as the spec matcher sees it. Used for both matching and import notes.
+std::string asc_base_name(const std::string& raw) {
+    std::string n = asc_lower(asc_trim(raw));
+    for (auto& ch : n)
+        if (ch == '\\') ch = '/';
+    const size_t slash = n.find_last_of('/');
+    if (slash != std::string::npos) n = n.substr(slash + 1);
+    if (n.size() > 4 && n.substr(n.size() - 4) == ".asy")
+        n.resize(n.size() - 4);
+    return n;
+}
+
 // LTspice's eight orientation transforms, with y pointing down. These are the
 // official R/M pin transforms: M means rotate first, then mirror horizontally.
 Pt asc_transform(Pt p, const std::string& orientation) {
@@ -3157,13 +3272,7 @@ struct AscPinSpec {
 
 bool asc_symbol_spec(const std::string& raw_name, syms::Kind& kind,
                      AscPinSpec& spec) {
-    std::string n = asc_lower(asc_trim(raw_name));
-    for (auto& ch : n)
-        if (ch == '\\') ch = '/';
-    const size_t slash = n.find_last_of('/');
-    if (slash != std::string::npos) n = n.substr(slash + 1);
-    if (n.size() > 4 && n.substr(n.size() - 4) == ".asy")
-        n.resize(n.size() - 4);
+    std::string n = asc_base_name(raw_name);
 
     auto two = [&](Pt a, Pt b) {
         spec.pins = {a, b};
@@ -3192,15 +3301,30 @@ bool asc_symbol_spec(const std::string& raw_name, syms::Kind& kind,
         n == "led" || n == "d") {
         kind = syms::Kind::D; two({16, 0}, {16, 64}); return true;
     }
-    if (n == "nmos" || n == "nmos4") {
+    if (n == "nmos") {
         kind = syms::Kind::NMOS;
         spec.pins = {{48, 0}, {0, 80}, {48, 96}};
         spec.env = {0, 1, 2};
         return true;
     }
-    if (n == "pmos" || n == "pmos4") {
+    if (n == "nmos4") {
+        // The four-pin variant adds a bulk lead on the right; ENVLP has no
+        // bulk pin, so its endpoints snap onto the source (the discrete
+        // convention) further down.
+        kind = syms::Kind::NMOS;
+        spec.pins = {{48, 0}, {0, 80}, {48, 96}, {96, 48}};
+        spec.env = {0, 1, 2};
+        return true;
+    }
+    if (n == "pmos") {
         kind = syms::Kind::PMOS;
         spec.pins = {{48, 0}, {0, 80}, {48, 96}};
+        spec.env = {0, 1, 2};
+        return true;
+    }
+    if (n == "pmos4") {
+        kind = syms::Kind::PMOS;
+        spec.pins = {{48, 0}, {0, 80}, {48, 96}, {96, 48}};
         spec.env = {0, 1, 2};
         return true;
     }
@@ -3339,7 +3463,16 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
     std::vector<Seg> segs;
     std::vector<Flag> flags;
     std::string ac_line;
+    std::string tran_line;
+    bool op_seen = false;
+    int extra_parts = 0;
+    std::map<std::string, int> skipped_syms;
+    std::vector<std::string> skipped_dirs;
 
+    // A multi-sheet .asc carries one SHEET block per page. Only the first
+    // sheet is imported (mixing pages would weld unrelated designs together);
+    // the rest are counted for the import notes.
+    bool first_sheet = true;
     std::istringstream in(data);
     std::string line;
     Sym* current = nullptr;
@@ -3349,7 +3482,16 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
         std::string kw;
         if (!(ls >> kw)) continue;
         const std::string key = asc_lower(kw);
-        if (key == "symbol") {
+        if (key == "sheet") {
+            int n = 0;
+            ls >> n;
+            if (n != 0 && n != 1) first_sheet = false;
+            current = nullptr;
+        } else if (key == "symbol") {
+            if (!first_sheet) {
+                extra_parts++;
+                continue;
+            }
             Sym s;
             std::string name;
             ls >> name >> s.x >> s.y >> s.orient;
@@ -3364,10 +3506,12 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
             std::getline(ls, rest);
             current->attrs[asc_lower(aname)] = asc_unquote(rest);
         } else if (key == "wire") {
+            if (!first_sheet) continue;
             Seg s;
             if (ls >> s.a.first >> s.a.second >> s.b.first >> s.b.second)
                 segs.push_back(s);
         } else if (key == "flag") {
+            if (!first_sheet) continue;
             Flag f;
             if (ls >> f.p.first >> f.p.second) {
                 std::string rest;
@@ -3376,12 +3520,24 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
                 if (!f.name.empty()) flags.push_back(f);
             }
         } else if (key == "text") {
-            // Preserve the first .ac directive as the analysis sweep. Other
-            // SPICE directives have no direct ENVLP equivalent yet.
+            if (!first_sheet) continue;
+            // Directives carry simulation intent: .ac sets the sweep, .op asks
+            // for the operating point, .tran the transient stop time. Other
+            // directives (.meas, .dc, .model, ...) have no ENVLP equivalent
+            // yet and are listed in the import notes rather than dropped.
             const size_t bang = line.find('!');
-            std::string body = bang == std::string::npos ? line : line.substr(bang + 1);
-            if (ac_line.empty() && body.find(".ac") != std::string::npos)
-                ac_line = asc_trim(body);
+            if (bang == std::string::npos) continue;
+            std::string body = asc_trim(line.substr(bang + 1));
+            if (body.empty() || body[0] != '.') continue;
+            const std::string low = asc_lower(body);
+            if (ac_line.empty() && low.find(".ac ") == 0)
+                ac_line = body;
+            else if (low.find(".tran ") == 0 || low == ".tran")
+                tran_line = body;
+            else if (low.find(".op ") == 0 || low == ".op")
+                op_seen = true;
+            else
+                skipped_dirs.push_back(body);
         }
         // Version, SHEET, WINDOW, LINE, RECTANGLE, CIRCLE and unknown records
         // are either visual-only or outside the current ENVLP model.
@@ -3446,7 +3602,10 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
 
     // Components first, so every wire endpoint can snap to an ENVLP pin.
     for (const auto& s : syms) {
-        if (!s.supported) continue;
+        if (!s.supported) {
+            skipped_syms[asc_base_name(s.name)]++;
+            continue;
+        }
         std::vector<Pt> lt_pins;
         for (const auto& p : s.spec.pins) {
             Pt r = asc_transform(p, s.orient);
@@ -3528,6 +3687,13 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
         for (size_t i = 0; i < s.spec.env.size() && i < lt_pins.size(); ++i) {
             pin_map.push_back(
                 {lt_pins[i], pin_world(c, pl, s.spec.env[i])});
+        }
+        // The four-pin MOSFET's bulk lead has no ENVLP pin; discrete designs
+        // tie body to source, so anything drawn on the bulk lead joins the
+        // source net instead of dangling unconnected.
+        if (lt_pins.size() > s.spec.env.size() &&
+            (s.kind == syms::Kind::NMOS || s.kind == syms::Kind::PMOS)) {
+            pin_map.push_back({lt_pins.back(), pin_world(c, pl, 2)});
         }
     }
 
@@ -3648,6 +3814,47 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
         }
     }
 
+    // Directives that carry simulation intent become analysis content: .op
+    // asks for the operating-point card. .tran has nowhere to land yet (the
+    // analysis panel has no transient kind and the document request carries
+    // no time controls), so its stop time goes into the import notes rather
+    // than being silently dropped.
+    std::string tran_note;
+    if (op_seen) {
+        CardText c;
+        c.kind = "DC operating point";
+        c.title = "DC operating point";
+        c.input = d.req.input_ref;
+        c.output = d.req.output;
+        d.analysis_cards += card_line(c);
+    }
+    if (!tran_line.empty()) {
+        std::istringstream ts(tran_line);
+        std::string cmd;
+        double stop = 0.0;
+        ts >> cmd >> stop;
+        tran_note = ".tran " + (stop > 0.0 ? syms::eng::format_si(stop, 6)
+                                           : asc_trim(tran_line)) +
+                    " read but not applied: this build has no transient "
+                    "card or request time controls yet";
+    }
+
+    {
+        std::ostringstream ns;
+        if (extra_parts > 0)
+            ns << extra_parts << " part(s) on sheets past the first were not "
+                  "imported\n";
+        for (const auto& kv : skipped_syms) {
+            ns << "skipped unsupported symbol: " << kv.first;
+            if (kv.second > 1) ns << " (x" << kv.second << ")";
+            ns << "\n";
+        }
+        for (const auto& dr : skipped_dirs)
+            ns << "directive not imported: " << dr << "\n";
+        if (!tran_note.empty()) ns << tran_note << "\n";
+        d.import_notes = ns.str();
+    }
+
     d.dirty = false;
     err.clear();
     return true;
@@ -3656,6 +3863,7 @@ bool deserialize_ltspice_asc(Document& d, const std::string& data,
 } // namespace
 
 bool Document::deserialize(const std::string& data, std::string& err) {
+    import_notes.clear();
     size_t i = 0;
     if (data.size() >= 3 && (unsigned char)data[0] == 0xEF &&
         (unsigned char)data[1] == 0xBB && (unsigned char)data[2] == 0xBF)

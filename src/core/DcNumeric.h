@@ -25,11 +25,18 @@ struct MosEval {
 
 MosEval eval_mos(const MosModel& m, double w, double l, double vgs,
                  double vds);
-// Evaluate the transistor using a region selected once from the DC operating
-// point. The equation stays nonlinear, but the region does not change during
-// the transient (the back-of-envelope "locked region" model).
-MosEval eval_mos_locked(const MosModel& m, double w, double l, double vgs,
-                        double vds, MosRegion region);
+
+// A BJT's large-signal operating point: the exponential collector law
+// Ic = Is*exp(Vbe/VT) with the base current Ib = Ic/BF. Voltages are
+// magnitudes in the forward sense (Vbe > 0, Vce > 0); `go` is the output
+// conductance 1/ro (0 = ideal). The saturation flag follows Vce: below
+// ~Vbe-0.45 V the collector junction is forward-biased enough to matter.
+struct BjtEval {
+    double ic = 0.0, gm = 0.0, gds = 0.0, gpi = 0.0;
+    double vbe = 0.0, vce = 0.0;
+    bool saturated = false;
+};
+BjtEval eval_bjt(double vbe, double vce, double isat, double beta, double go);
 
 // One MOSFET's numeric operating point from the DC solve.
 struct MosOpPoint {
@@ -41,12 +48,22 @@ struct MosOpPoint {
     MosRegion region = MosRegion::Subthreshold;
 };
 
+// One BJT's numeric operating point: forward magnitudes (Vbe, Vce) and the
+// resulting currents. `ib` is the base current (Ic/BF).
+struct BjtOpPoint {
+    std::string ref;
+    double vbe = 0.0, vce = 0.0;
+    double ic = 0.0, ib = 0.0;
+    bool saturated = false;
+};
+
 struct NumericDcResult {
     std::map<std::string, double> node_v;   // node -> volts
     // Voltage-source and inductor branch currents, ref -> amps. These are the
     // initial state for a transient run.
     std::map<std::string, double> branch_i;
     std::vector<MosOpPoint> mos;            // one per MOSFET, circuit order
+    std::vector<BjtOpPoint> bjt;            // one per BJT, circuit order
     bool ok = false;
     std::string error;                      // set when !ok
 };

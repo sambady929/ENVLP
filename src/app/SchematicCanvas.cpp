@@ -415,8 +415,14 @@ std::vector<Pt> SchematicCanvas::junction_pts() const {
     struct Seg { Pt a, b; };
     std::vector<Seg> segs;
     for (const auto& w : doc_->wires)
-        for (size_t k = 1; k < w.pts.size(); ++k)
+        for (size_t k = 1; k < w.pts.size(); ++k) {
+            // A zero-length segment (a duplicated waypoint from a legacy file)
+            // must not contribute a third direction and invent a junction dot.
+            if (std::hypot(w.pts[k].first - w.pts[k - 1].first,
+                           w.pts[k].second - w.pts[k - 1].second) <= 1.0)
+                continue;
             segs.push_back({w.pts[k - 1], w.pts[k]});
+        }
 
     // ("near"/"far" are legacy Windows macros, so avoid those names.)
     auto close_to = [](Pt p, Pt q) {
@@ -887,10 +893,11 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
     }
 
     // wire in progress: the current (uncommitted) segment, from the last
-    // vertex to the snapped cursor, drawn in the accent as a dashed preview.
+    // vertex to the snapped cursor (same magnetic target the click uses),
+    // drawn in the accent as a dashed preview.
     if (wiring_ && !wire_pts_.empty()) {
         Pt last = wire_pts_.back();
-        Pt m = snap(to_doc(mouse_));
+        Pt m = wiring_cursor_target(to_doc(mouse_));
         auto mids = ortho_route(last, m, wire_h_first_);
         dc.SetPen(wxPen(theme::accent, 2, wxPENSTYLE_SHORT_DASH));
         Pt prev = last;
@@ -1021,10 +1028,11 @@ void SchematicCanvas::on_paint(wxPaintEvent&) {
         dc.SetFont(saved);
     }
 
-    // red dot while in wiring mode: jumps to the nearest valid grid point so
-    // it shows exactly where the segment/vertex will land
+    // red dot while in wiring mode: shows exactly where the next vertex
+    // lands -- a pin under the cursor, else a point on a nearby wire
+    // (magnetic snap), else the grid point
     if (tool_ == Tool::Wire && has_mouse_) {
-        Pt g = snap(to_doc(mouse_));
+        Pt g = wiring_cursor_target(to_doc(mouse_));
         doc_circle(g, 4, theme::error_red, true);
     }
 
@@ -1125,13 +1133,9 @@ void SchematicCanvas::on_left_down(wxMouseEvent& e) {
     case Tool::Wire: {
         std::string ref;
         int pin = hit_any_pin(p, ref);
-        Pt target = snap(p);
-        if (pin >= 0) {
-            const Component* c = doc_->circuit.find(ref);
-            auto pl = doc_->placements.find(ref);
-            if (c && pl != doc_->placements.end())
-                target = pin_world(*c, pl->second, pin); // exact pin position
-        }
+        // Magnetic target: a pin under the cursor, else a point on a nearby
+        // wire, else the grid point (see wiring_cursor_target).
+        Pt target = wiring_cursor_target(p);
 
         // Entering wiring mode: the first click sets the start point (a pin or
         // a grid point). Each later click commits a segment, so what you drew
@@ -1264,17 +1268,54 @@ void SchematicCanvas::on_left_down(wxMouseEvent& e) {
                 Refresh();
             }
             // (clicking an already-selected component keeps the whole group)
-            dragging_ = true;
-            drag_start_.clear();
-            drag_anchor_ = p;
-            for (const auto& r : sel_set_)
-                if (auto pl = doc_->placements.find(r);
-                    pl != doc_->placements.end())
-                    drag_start_.push_back({r, {pl->second.x, pl->second.y}});
+            // The drag carries the selected components *and* the selected
+            // wires: a marquee-selected chunk of schematic moves as one unit,
+            // as in Virtuoso.
+            begin_group_drag(p);
             return;
         }
         int wi, li, sg;
+        // A grab on a wire's *vertex* (a bend, or a free end) moves that
+        // vertex in 2D while its neighbours stretch -- the Virtuoso corner
+        // grab. Pin-bound vertices are not grabbable (the pin stays), so
+        // they fall through to the segment stretch below.
+        int vwi, vk;
+        if (hit_wire_vertex(p, vwi, vk)) {
+            sel_set_.clear();
+            sel_ = "#wire" + std::to_string(vwi);
+            sel_set_.insert(sel_);
+            notify_sel();
+            if (on_wire_selected) {
+                on_wire_selected(vwi, doc_->net_name_of_wire(vwi));
+            }
+            drag_wire_ = vwi;
+            drag_wire_pts_backup_ = doc_->wires[vwi].pts;
+            drag_wire_vertex_ = vk;
+            drag_anchor_ = p;
+            drag_start_.clear();
+            drag_group_.clear();
+            drag_label_ = -1;
+            drag_undo_pushed_ = false;
+            drag_changed_ = false;
+            build_drag_carry({vwi}, {doc_->wires[vwi].pts[vk]});
+            dragging_ = true;
+            Refresh();
+            return;
+        }
         if (hit_wire_segment(p, wi, sg)) {
+            // A wire that is already part of a multi-selection moves as part
+            // of the group (the marquee's wires travel with it) instead of
+            // stretching on its own.
+            size_t ncomp = 0, nwire = 0;
+            for (const auto& s : sel_set_) {
+                if (s.empty()) continue;
+                if (s[0] == '#') ++nwire; else ++ncomp;
+            }
+            if (wire_in_selection(wi) && (ncomp > 0 || nwire > 1)) {
+                begin_group_drag(p);
+                Refresh();
+                return;
+            }
             sel_set_.clear();
             sel_ = "#wire" + std::to_string(wi) + ":" + std::to_string(sg);
             sel_set_.insert(sel_);
@@ -1288,29 +1329,28 @@ void SchematicCanvas::on_left_down(wxMouseEvent& e) {
                 drag_wire_pts_backup_ = doc_->wires[wi].pts;
                 drag_anchor_ = p;
                 drag_start_.clear();
+                drag_group_.clear();
                 drag_label_ = -1;
-                dragging_ = true;
-            }
-            Refresh();
-            return;
-        }
-        if (hit_wire(p, wi)) {
-            // Click on the wire body (not a tight segment hit) selects the
-            // whole wire; dragging translates every vertex and any connected
-            // geometry attached at a shared vertex.
-            sel_set_.clear();
-            sel_ = "#wire" + std::to_string(wi);
-            sel_set_.insert(sel_);
-            notify_sel();
-            if (on_wire_selected) {
-                on_wire_selected(wi, doc_->net_name_of_wire(wi));
-            }
-            if (wi >= 0 && wi < int(doc_->wires.size())) {
-                drag_wire_ = wi;
-                drag_wire_pts_backup_ = doc_->wires[wi].pts;
-                drag_anchor_ = p;
-                drag_start_.clear();
-                drag_label_ = -1;
+                drag_wire_vertex_ = -1;
+                drag_undo_pushed_ = false;
+                drag_changed_ = false;
+                // The segment's two ends are what move (unless a pin holds
+                // one); record the other wires' / labels' geometry that sits
+                // on them so the carry tracks the whole drag.
+                const Wire& w = doc_->wires[wi];
+                const int n = int(w.pts.size());
+                std::vector<Pt> olds;
+                for (int k = sg; k <= sg + 1; ++k) {
+                    if (k < 0 || k >= n) continue;
+                    if (k == 0 && w.a.kind == WireEnd::Kind::Pin) continue;
+                    if (k + 1 == n && w.b.kind == WireEnd::Kind::Pin) continue;
+                    bool interior_pin = false;
+                    for (const auto& pp : w.pin_points)
+                        if (pp.waypoint == k - 1) { interior_pin = true; break; }
+                    if (interior_pin) continue;
+                    olds.push_back(w.pts[k]);
+                }
+                build_drag_carry({wi}, olds);
                 dragging_ = true;
             }
             Refresh();
@@ -1330,7 +1370,12 @@ void SchematicCanvas::on_left_down(wxMouseEvent& e) {
                 drag_label_anchor_backup_ = doc_->labels[li].anchor;
                 drag_anchor_ = p;
                 drag_start_.clear();
+                drag_group_.clear();
                 drag_wire_ = -1;
+                drag_wire_pts_backup_.clear();
+                drag_wire_vertex_ = -1;
+                drag_undo_pushed_ = false;
+                drag_changed_ = false;
                 dragging_ = true;
             }
             Refresh();
@@ -1385,19 +1430,30 @@ void SchematicCanvas::on_left_up(wxMouseEvent&) {
     }
     if (dragging_) {
         dragging_ = false;
-        // wire / label drags already wrote into the doc; nudge dirty + repaint
-        if (drag_wire_ >= 0 || drag_label_ >= 0) {
+        const bool wireish =
+            drag_wire_ >= 0 || drag_label_ >= 0 || !drag_group_.empty();
+        if (wireish) {
+            // wire / segment / vertex / label drags already wrote into the
+            // doc; nudge dirty + repaint
             drag_wire_ = -1;
             drag_wire_pts_backup_.clear();
+            drag_wire_vertex_ = -1;
             drag_label_ = -1;
             // Re-derive the route from its pinned vertices so the result is
             // clean orthogonal wiring (and so a later component move rebuilds
             // the same shape instead of a stale polyline).
             if (doc_) doc_->sync_wire_endpoints();
             notify_doc();
-        } else {
+        } else if (drag_changed_) {
+            // A component/group drag that actually moved something.
             notify_doc();
         }
+        // A click that never moved anything leaves the document clean -- no
+        // undo step, no dirty flag.
+        drag_group_.clear();
+        drag_carry_.clear();
+        drag_undo_pushed_ = false;
+        drag_changed_ = false;
     }
 }
 
@@ -1436,7 +1492,7 @@ void SchematicCanvas::on_motion(wxMouseEvent& e) {
         Refresh(false);
         return;
     }
-    if (dragging_ && !drag_start_.empty()) {
+    if (dragging_ && (!drag_start_.empty() || !drag_group_.empty())) {
         // absolute grid-snapped offset from where the drag began
         double dx = p.first - drag_anchor_.first;
         double dy = p.second - drag_anchor_.second;
@@ -1447,10 +1503,60 @@ void SchematicCanvas::on_motion(wxMouseEvent& e) {
             double nx = std::round((ds.second.first + dx) / kGrid) * kGrid;
             double ny = std::round((ds.second.second + dy) / kGrid) * kGrid;
             if (nx == pl->second.x && ny == pl->second.y) continue;
+            push_drag_undo();
             move_component(ds.first, nx, ny);
             moved = true;
         }
-        if (moved) Refresh(false);
+        // The selected wires travel with the components: translate the
+        // authored geometry (waypoints and free ends) by the same snapped
+        // delta; pin-bound ends stay on their pins -- the binding resolves
+        // them -- so a wire pinned to an outside part stretches instead of
+        // tearing off.
+        if (!drag_group_.empty()) {
+            double sdx = std::round(dx / kGrid) * kGrid;
+            double sdy = std::round(dy / kGrid) * kGrid;
+            if (sdx != 0.0 || sdy != 0.0) {
+                push_drag_undo();
+                for (const auto& gw : drag_group_) {
+                    if (gw.idx < 0 || gw.idx >= int(doc_->wires.size()))
+                        continue;
+                    Wire& w = doc_->wires[gw.idx];
+                    const int n = int(gw.backup.size());
+                    if (n < 2) continue;
+                    std::vector<Pt> np = gw.backup;
+                    for (int k = 0; k < n; ++k) {
+                        if (k == 0 && w.a.kind == WireEnd::Kind::Pin) continue;
+                        if (k + 1 == n && w.b.kind == WireEnd::Kind::Pin)
+                            continue;
+                        bool interior_pin = false;
+                        for (const auto& pp : w.pin_points)
+                            if (pp.waypoint == k - 1) {
+                                interior_pin = true;
+                                break;
+                            }
+                        if (interior_pin) continue;
+                        np[k].first += sdx;
+                        np[k].second += sdy;
+                    }
+                    w.pts = np;
+                    if (np.size() > 2)
+                        w.waypoints.assign(np.begin() + 1, np.end() - 1);
+                    else
+                        w.waypoints.clear();
+                }
+                apply_drag_carry(sdx, sdy);
+                moved = true;
+            }
+        }
+        if (moved) {
+            drag_changed_ = true;
+            // One re-route for the whole event: every component has moved
+            // and the selected wires have translated, so rebuild each route
+            // from the bindings + the authored waypoints now.
+            doc_->sync_wire_endpoints();
+            doc_->sync_label_anchors();
+            Refresh(false);
+        }
         return;
     }
 
@@ -1463,9 +1569,48 @@ void SchematicCanvas::on_motion(wxMouseEvent& e) {
                                 drag_anchor_.second) / kGrid) * kGrid;
         Pt cur = doc_->labels[drag_label_].pt;
         if (cur.first != nx || cur.second != ny) {
+            push_drag_undo();
             doc_->labels[drag_label_].pt = {nx, ny};
             // anchor unchanged
+            drag_changed_ = true;
             Refresh(false);
+        }
+        return;
+    }
+
+    if (dragging_ && drag_wire_vertex_ >= 0 && drag_wire_ >= 0 &&
+        drag_wire_ < int(doc_->wires.size()) &&
+        !drag_wire_pts_backup_.empty()) {
+        // Vertex drag (Virtuoso corner grab): the grabbed bend moves in 2D,
+        // its neighbours stretch, and other wires / labels sharing the old
+        // vertex ride along through the carry list. The re-orthogonalisation
+        // happens on release (on_left_up -> sync_wire_endpoints).
+        const int n0 = int(drag_wire_pts_backup_.size());
+        const int k = drag_wire_vertex_;
+        if (k >= 0 && k < n0) {
+            double dx = std::round((p.first - drag_anchor_.first) / kGrid) * kGrid;
+            double dy = std::round((p.second - drag_anchor_.second) / kGrid) * kGrid;
+            if (dx != 0.0 || dy != 0.0) {
+                push_drag_undo();
+                Wire& w = doc_->wires[drag_wire_];
+                // Safety: keep the pts <-> waypoints invariant before the
+                // edit, so a malformed file cannot snap the vertex back.
+                if (int(w.pts.size()) != int(w.waypoints.size()) + 2 &&
+                    w.pts.size() >= 2) {
+                    w.waypoints.assign(w.pts.begin() + 1, w.pts.end() - 1);
+                }
+                Pt to{drag_wire_pts_backup_[k].first + dx,
+                      drag_wire_pts_backup_[k].second + dy};
+                if (k < int(w.pts.size())) w.pts[k] = to;
+                // An interior vertex is an authored waypoint; a free end is
+                // just the polyline end (no waypoint to update).
+                if (k > 0 && k + 1 < n0 && k - 1 < int(w.waypoints.size()))
+                    w.waypoints[k - 1] = to;
+                apply_drag_carry(dx, dy);
+                doc_->sync_label_anchors();
+                drag_changed_ = true;
+                Refresh(false);
+            }
         }
         return;
     }
@@ -1473,11 +1618,12 @@ void SchematicCanvas::on_motion(wxMouseEvent& e) {
     if (dragging_ && drag_wire_ >= 0 &&
         drag_wire_ < int(doc_->wires.size()) &&
         !drag_wire_pts_backup_.empty()) {
-        // Whole-wire or wire-segment drag: translate the dragged vertices and
-        // any tributary geometry that shares an old vertex (other wires'
-        // coincident endpoints; labels whose anchor sits on a moved vertex).
-        // A wire segment (sel_ = "#wireN:segM") moves only that segment's two
-        // endpoints; tributaries are still carried.
+        // Wire-segment drag (Virtuoso stretch): the grabbed segment moves
+        // perpendicular to itself and its neighbours stretch; a pin-bound
+        // end gets a jog inserted beside the pin instead of moving. Other
+        // wires and labels that shared a moved vertex ride along through the
+        // carry list, which re-places them absolutely on every event (the
+        // old map-based carry only matched on the first event and froze).
         Selection si = selection_info();
         bool segment = (si.type == Selection::WireSegment);
         int seg_a = -1, seg_b = -1;
@@ -1503,6 +1649,10 @@ void SchematicCanvas::on_motion(wxMouseEvent& e) {
             else
                 dy = 0.0;
         }
+        // No movement in the allowed direction: nothing to do (and no undo
+        // step for a drag that never moved).
+        if (dx == 0.0 && dy == 0.0) return;
+        push_drag_undo();
 
         // New positions for the dragged wire's vertices. A segment whose end is
         // pin-bound cannot move that end (the pin is where it is), so a
@@ -1539,25 +1689,6 @@ void SchematicCanvas::on_motion(wxMouseEvent& e) {
                 }
             }
         }
-        // Old -> new mapping for the moved vertices, so other wires can
-        // follow exactly those endpoints. Bounded by the *backup* size (the new
-        // polyline can be longer, because a pin end gets a jog inserted), and a
-        // pin end never moves, so it is not in the map.
-        std::map<std::pair<double, double>, Pt> moved;
-        {
-            const int n0 = int(drag_wire_pts_backup_.size());
-            const Wire& dw = doc_->wires[drag_wire_];
-            for (int k = 0; k < n0; ++k) {
-                if (segment && k != seg_a && k != seg_b) continue;
-                const bool pin_k =
-                    (k == 0 && dw.a.kind == WireEnd::Kind::Pin) ||
-                    (k == n0 - 1 && dw.b.kind == WireEnd::Kind::Pin);
-                if (pin_k) continue; // the pin end stays put
-                const Pt o = drag_wire_pts_backup_[k];
-                if (dx != 0.0 || dy != 0.0)
-                    moved[{o.first, o.second}] = Pt{o.first + dx, o.second + dy};
-            }
-        }
         // Apply to the dragged wire itself. The authored waypoints become the
         // dragged interior, so a later re-sync (e.g. after a component moves)
         // rebuilds from the same pinned vertices instead of stale `pts`.
@@ -1572,40 +1703,16 @@ void SchematicCanvas::on_motion(wxMouseEvent& e) {
             doc_->remap_pin_points(w, old_wp);
         }
 
-        // Carry other wires whose vertices coincide with a moved vertex.
-        for (size_t wi = 0; wi < doc_->wires.size(); ++wi) {
-            if (int(wi) == drag_wire_) continue;
-            Wire& w = doc_->wires[wi];
-            for (auto& v : w.pts) {
-                auto it = moved.find({v.first, v.second});
-                if (it != moved.end()) v = it->second;
-            }
-            // Keep the waypoints in step with the (translated) interior so a
-            // later re-sync reproduces the same route.
-            std::vector<Pt> old_wp = w.waypoints;
-            if (w.pts.size() > 2)
-                w.waypoints.assign(w.pts.begin() + 1, w.pts.end() - 1);
-            else
-                w.waypoints.clear();
-            doc_->remap_pin_points(w, old_wp);
-        }
-        // Carry labels whose anchor sits on a moved vertex.
-        for (auto& l : doc_->labels) {
-            auto it = moved.find({l.anchor.first, l.anchor.second});
-            if (it == moved.end()) continue;
-            Pt da = it->second;
-            Pt old = {it->first.first, it->first.second};
-            double ddx = da.first - old.first;
-            double ddy = da.second - old.second;
-            l.anchor = da;
-            l.pt.first += ddx;
-            l.pt.second += ddy;
-        }
+        // Carry the other wires' coincident vertices and the labels anchored
+        // on them -- recorded at drag start, re-placed absolutely every
+        // event so they track the whole drag.
+        apply_drag_carry(dx, dy);
         // A whole-wire drag moves the wire rigidly, so any label anchored
         // mid-segment (not on a vertex) must translate by the same delta too --
         // otherwise the label stays behind while its wire moves. Wire-bound
         // labels are re-resolved from the wire's new geometry instead.
         doc_->sync_label_anchors();
+        drag_changed_ = true;
         Refresh(false);
         return;
     }
@@ -1635,7 +1742,7 @@ void SchematicCanvas::on_motion(wxMouseEvent& e) {
                 msg = wiring_ ? "Click to place a segment; click a pin to "
                                 "terminate; Enter ends, Esc cancels"
                               : "Click to start a wire; the red dot snaps to "
-                                "the grid";
+                                "pins, wires and the grid";
             else if (hover_ == "label")
                 msg = "Click a net to place the label; Esc stops";
             else if (hover_ == "del-comp") msg = "Click to delete component";
@@ -1791,6 +1898,194 @@ void SchematicCanvas::on_size(wxSizeEvent& e) {
 // ---------------------------------------------------------------------------
 // transforms for moving components
 // ---------------------------------------------------------------------------
+// A grabbable wire vertex: any vertex not held by a binding. Pin-bound ends
+// and interior pin points stay where their pin is -- dragging them would
+// fight the binding -- so they fall through to the segment stretch instead.
+bool SchematicCanvas::hit_wire_vertex(Pt p, int& wi, int& k) const {
+    bool found = false;
+    double best = snap_r();
+    for (int i = int(doc_->wires.size()) - 1; i >= 0; --i) {
+        const Wire& w = doc_->wires[i];
+        const int n = int(w.pts.size());
+        if (n < 2) continue;
+        for (int j = 0; j < n; ++j) {
+            if (j == 0 && w.a.kind == WireEnd::Kind::Pin) continue;
+            if (j + 1 == n && w.b.kind == WireEnd::Kind::Pin) continue;
+            bool interior_pin = false;
+            for (const auto& pp : w.pin_points)
+                if (pp.waypoint == j - 1) { interior_pin = true; break; }
+            if (interior_pin) continue;
+            double d = dist(w.pts[j], p);
+            if (d <= best) { best = d; wi = i; k = j; found = true; }
+        }
+    }
+    return found;
+}
+
+// Where the wire tool's next vertex lands. A point on a nearby wire wins
+// over the bare grid (Virtuoso's magnetic wire snap), so wiring into the
+// middle of another wire T-connects exactly where the user clicked; with no
+// wire near, the grid snap applies as before. A pin under the cursor always
+// wins -- the wire terminates on the exact pin position.
+Pt SchematicCanvas::wiring_cursor_target(Pt p) const {
+    std::string ref;
+    int pin = hit_any_pin(p, ref);
+    if (pin >= 0) {
+        const Component* c = doc_->circuit.find(ref);
+        auto pl = doc_->placements.find(ref);
+        if (c && pl != doc_->placements.end())
+            return pin_world(*c, pl->second, pin);
+    }
+    double best = snap_r();
+    Pt bp{0, 0};
+    bool found = false;
+    for (const auto& w : doc_->wires) {
+        for (size_t k = 1; k < w.pts.size(); ++k) {
+            Pt a = w.pts[k - 1], b = w.pts[k];
+            double vx = b.first - a.first, vy = b.second - a.second;
+            double L2 = vx * vx + vy * vy;
+            if (L2 < 1e-12) continue;
+            double t = ((p.first - a.first) * vx + (p.second - a.second) * vy) / L2;
+            t = std::max(0.0, std::min(1.0, t));
+            Pt q{a.first + t * vx, a.second + t * vy};
+            double d = dist(q, p);
+            if (d <= best) { best = d; bp = q; found = true; }
+        }
+    }
+    return found ? bp : snap(p);
+}
+
+bool SchematicCanvas::wire_in_selection(int wi) const {
+    std::string needle_w = "#wire" + std::to_string(wi);
+    for (const auto& s : sel_set_) {
+        if (s == needle_w) return true;
+        if (s.compare(0, needle_w.size(), needle_w) == 0 &&
+            s.size() > needle_w.size() && s[needle_w.size()] == ':')
+            return true; // "#wireN:segM"
+    }
+    return false;
+}
+
+void SchematicCanvas::build_drag_carry(const std::set<int>& exclude,
+                                       const std::vector<Pt>& olds) {
+    drag_carry_.clear();
+    if (olds.empty()) return;
+    for (size_t j = 0; j < doc_->wires.size(); ++j) {
+        if (exclude.count(int(j))) continue;
+        const Wire& w = doc_->wires[j];
+        const int n = int(w.pts.size());
+        for (int k = 0; k < n; ++k) {
+            // A vertex held by a binding stays on its pin: never carried.
+            if (k == 0 && w.a.kind == WireEnd::Kind::Pin) continue;
+            if (k + 1 == n && w.b.kind == WireEnd::Kind::Pin) continue;
+            bool interior_pin = false;
+            for (const auto& pp : w.pin_points)
+                if (pp.waypoint == k - 1) { interior_pin = true; break; }
+            if (interior_pin) continue;
+            for (const Pt& o : olds) {
+                if (w.pts[k].first == o.first && w.pts[k].second == o.second) {
+                    DragCarry c;
+                    c.kind = DragCarry::WireVert;
+                    c.index = int(j);
+                    c.vertex = k;
+                    c.old = o;
+                    drag_carry_.push_back(c);
+                    break;
+                }
+            }
+        }
+    }
+    for (size_t li = 0; li < doc_->labels.size(); ++li) {
+        const NetLabel& l = doc_->labels[li];
+        for (const Pt& o : olds) {
+            if (l.anchor.first == o.first && l.anchor.second == o.second) {
+                DragCarry c;
+                c.kind = DragCarry::LabelPt;
+                c.index = int(li);
+                c.vertex = -1;
+                c.old = o;
+                c.old_pt = l.pt;
+                drag_carry_.push_back(c);
+                break;
+            }
+        }
+    }
+}
+
+void SchematicCanvas::apply_drag_carry(double dx, double dy) {
+    for (const auto& c : drag_carry_) {
+        if (c.kind == DragCarry::WireVert) {
+            if (c.index < 0 || c.index >= int(doc_->wires.size())) continue;
+            Wire& w = doc_->wires[c.index];
+            if (c.vertex < 0 || c.vertex >= int(w.pts.size())) continue;
+            w.pts[c.vertex] = {c.old.first + dx, c.old.second + dy};
+            // Keep the authored waypoint in step so a later re-sync
+            // reproduces the carried position instead of snapping back.
+            if (c.vertex > 0 && c.vertex + 1 < int(w.pts.size()) &&
+                c.vertex - 1 < int(w.waypoints.size()))
+                w.waypoints[c.vertex - 1] = w.pts[c.vertex];
+        } else {
+            if (c.index < 0 || c.index >= int(doc_->labels.size())) continue;
+            NetLabel& l = doc_->labels[c.index];
+            l.anchor = {c.old.first + dx, c.old.second + dy};
+            l.pt = {c.old_pt.first + dx, c.old_pt.second + dy};
+        }
+    }
+}
+
+void SchematicCanvas::push_drag_undo() {
+    if (drag_undo_pushed_) return;
+    drag_undo_pushed_ = true;
+    if (on_push_undo) on_push_undo();
+}
+
+// Start a component+wire group drag from the current selection. The selected
+// components move; the selected wires translate with them (pin-bound ends
+// stay on their pins, everything else rides along); geometry of other wires
+// or labels that shares a moved vertex is recorded for the carry.
+void SchematicCanvas::begin_group_drag(const Pt& at) {
+    drag_start_.clear();
+    drag_group_.clear();
+    std::set<int> seen;
+    std::vector<Pt> olds;
+    for (const auto& r : sel_set_) {
+        if (r.empty() || r[0] != '#') {
+            if (auto pl = doc_->placements.find(r);
+                pl != doc_->placements.end())
+                drag_start_.push_back({r, {pl->second.x, pl->second.y}});
+            continue;
+        }
+        if (r.compare(0, 5, "#wire") != 0) continue;
+        int colon = int(r.find(':'));
+        int wi = std::atoi(colon < 0 ? r.c_str() + 5
+                                     : r.substr(5, colon - 5).c_str());
+        if (wi < 0 || wi >= int(doc_->wires.size())) continue;
+        if (!seen.insert(wi).second) continue;
+        const Wire& w = doc_->wires[wi];
+        drag_group_.push_back({wi, w.pts});
+        // The vertices that will translate: everything not held by a binding.
+        const int n = int(w.pts.size());
+        for (int k = 0; k < n; ++k) {
+            if (k == 0 && w.a.kind == WireEnd::Kind::Pin) continue;
+            if (k + 1 == n && w.b.kind == WireEnd::Kind::Pin) continue;
+            bool interior_pin = false;
+            for (const auto& pp : w.pin_points)
+                if (pp.waypoint == k - 1) { interior_pin = true; break; }
+            if (interior_pin) continue;
+            olds.push_back(w.pts[k]);
+        }
+    }
+    build_drag_carry(seen, olds);
+    drag_anchor_ = at;
+    dragging_ = true;
+    drag_wire_ = -1;
+    drag_wire_pts_backup_.clear();
+    drag_wire_vertex_ = -1;
+    drag_label_ = -1;
+    drag_undo_pushed_ = false;
+    drag_changed_ = false;
+}
+
 void SchematicCanvas::move_component(const std::string& ref, double nx,
                                      double ny) {
     const Component* c = doc_->circuit.find(ref);
@@ -1810,8 +2105,10 @@ void SchematicCanvas::move_component(const std::string& ref, double nx,
     // Wires whose endpoints are *bound* to this component's pins follow it
     // automatically -- the binding records "this end is pin G of M1", so
     // resolving it now yields the pin's new world position. We do not have
-    // to guess which vertices to translate; the model owns that.
-    doc_->sync_wire_endpoints();
+    // to guess which vertices to translate; the model owns that. The
+    // re-route itself (sync_wire_endpoints) runs once per motion event in
+    // the caller, after every component of a group drag has moved --
+    // syncing in here would re-route the whole sheet once per component.
 
     // Labels that were sitting on a pin travel with it so the annotation
     // stays where the user put it.
@@ -1921,8 +2218,11 @@ void SchematicCanvas::rotate_ghost(int delta) {
     // After the rotation, re-resolve every pin-bound wire endpoint to the
     // pins' new positions and re-route orthogonally. The binding (not a
     // vertex-coincidence heuristic) is what keeps the wires attached.
-    if (any) doc_->sync_wire_endpoints();
-    if (any) notify_doc();
+    if (any) {
+        doc_->sync_wire_endpoints();
+        doc_->sync_label_anchors();
+        notify_doc();
+    }
 }
 
 void SchematicCanvas::flip_ghost(bool horizontal) {
@@ -1943,7 +2243,15 @@ void SchematicCanvas::flip_ghost(bool horizontal) {
         else pl->second.flip_v = !pl->second.flip_v;
         any = true;
     }
-    if (any) notify_doc();
+    if (any) {
+        // A flip mirrors the symbol around its origin, so every pin moves to
+        // a new world position -- the pin-bound wire ends must re-resolve,
+        // or the wires stay on the old pin positions until something else
+        // happens to sync them.
+        doc_->sync_wire_endpoints();
+        doc_->sync_label_anchors();
+        notify_doc();
+    }
 }
 
 void SchematicCanvas::toggle_wire_orient() {
@@ -1954,6 +2262,10 @@ void SchematicCanvas::toggle_wire_orient() {
 
 void SchematicCanvas::set_wire_net_name(int wire_index, const std::string& name) {
     if (wire_index < 0 || wire_index >= int(doc_->wires.size())) return;
+    // Undo contract: snapshot before the mutation (this is the only mutation
+    // point for wire names, so the snapshot lives here rather than with the
+    // caller).
+    if (on_push_undo) on_push_undo();
     // Use the wire's midpoint as a sensible default click point for the label.
     const auto& w = doc_->wires[wire_index];
     Pt at = {0, 0};
@@ -1978,6 +2290,8 @@ void SchematicCanvas::set_label_font_size(int label_index, int size) {
     if (size < 6) size = 6;
     if (size > 96) size = 96;
     if (doc_->labels[label_index].font_size == size) return;
+    // Undo contract: snapshot before the mutation.
+    if (on_push_undo) on_push_undo();
     doc_->labels[label_index].font_size = size;
     notify_doc();
 }

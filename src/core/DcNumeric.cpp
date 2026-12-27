@@ -155,68 +155,24 @@ MosEval eval_mos(const MosModel& m, double w, double l, double vgs, double vds) 
     return e;
 }
 
-MosEval eval_mos_locked(const MosModel& m, double w, double l, double vgs,
-                        double vds, MosRegion region) {
-    MosEval e;
-    const double sgn = m.pmos ? -1.0 : 1.0;
-    const double Vgs = sgn * vgs;
-    const double Vds = sgn * vds;
-    const double W = std::max(w, 1e-12);
-    const double L = std::max(l, 1e-12);
-    const double Vth = std::fabs(m.vto);
-    const double Vov = Vgs - Vth;
-    const double k = m.kp * W / L;
-    e.vov = sgn * Vov;
-    e.region = region;
-    e.saturated = region == MosRegion::Saturation;
-
+BjtEval eval_bjt(double vbe, double vce, double isat, double beta, double go) {
+    BjtEval e;
+    // Forward magnitudes. The exponential is clamped so a wild iterate cannot
+    // overflow; VT at 300 K.
+    const double Vbe = std::max(0.0, vbe);
+    const double Vce = std::max(0.0, vce);
     constexpr double kVt = 0.025852;
-    constexpr double kSubSlope = 1.35;
-    if (region == MosRegion::Subthreshold) {
-        const double nvt = kSubSlope * kVt;
-        const double exp_gate =
-            std::exp(std::max(-80.0, std::min(80.0, Vov / nvt)));
-        const double exp_drain =
-            std::exp(std::max(-40.0, std::min(40.0, -Vds / kVt)));
-        const double ispec = k * nvt * nvt;
-        e.id = ispec * exp_gate * (1.0 - exp_drain);
-        e.gm = e.id / nvt;
-        e.gds = ispec * exp_gate * exp_drain / kVt;
-        e.id *= sgn;
-        return e;
-    }
-
-    const double lam = 1.0 + m.lambda * std::max(Vds, 0.0);
-    if (m.level >= 3) {
-        const double Vth_eff = Vth - m.eta * Vds;
-        const double Vov3 = Vgs - Vth_eff;
-        const double denom = std::max(0.01, 1.0 + m.theta * Vov3);
-        const double vdsat = std::max(1e-6, Vov3 / denom);
-        if (region == MosRegion::Saturation) {
-            const double id0 = 0.5 * k * Vov3 * Vov3 / denom;
-            e.id = id0 * lam;
-            e.gm = k * Vov3 / (denom * denom) * lam;
-            e.gds = id0 * m.lambda;
-        } else {
-            const double f = Vds / vdsat;
-            e.id = 0.5 * k * Vov3 * Vov3 / denom *
-                   (2.0 * f - f * f) * lam;
-            e.gm = 0.9 * e.id / std::max(Vov3, 1e-6);
-            e.gds = e.id / std::max(Vds, 1e-9);
-        }
-    } else {
-        if (region == MosRegion::Saturation) {
-            e.id = 0.5 * k * Vov * Vov * lam;
-            e.gm = k * Vov * lam;
-            e.gds = 0.5 * k * Vov * Vov * m.lambda;
-        } else {
-            e.id = k * (Vov - 0.5 * Vds) * Vds * lam;
-            e.gm = k * Vds * lam;
-            e.gds = k * (Vov - Vds) * lam +
-                    k * (Vov - 0.5 * Vds) * Vds * m.lambda;
-        }
-    }
-    e.id *= sgn;
+    const double x = std::min(Vbe / kVt, 30.0);
+    e.ic = isat * std::exp(x);
+    e.gm = e.ic / kVt;
+    e.gds = go;
+    e.gpi = e.gm / std::max(beta, 1.0);
+    e.vbe = Vbe;
+    e.vce = Vce;
+    // Below ~Vbe - 0.45 V the collector junction is forward enough to matter;
+    // the current law stays the forward one (back-of-envelope), the flag only
+    // tells the report the device is out of active mode.
+    e.saturated = Vce < Vbe - 0.45;
     return e;
 }
 
@@ -243,8 +199,29 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
         return it == nidx.end() ? -1 : it->second;
     };
 
+    // Current-output controlled sources, stamped without a branch row:
+    // CCCS (output current = gain * control-branch current) and G, the VCCS
+    // (output current = gain * control-voltage difference).
+    struct CtrlIsrc { int op = -1, on = -1; int ctrl_row = -1; double gain = 0.0; };
+    std::vector<CtrlIsrc> cccs_out;
+    struct Vccs { int op = -1, on = -1, cp = -1, cn = -1; double g = 0.0; };
+    std::vector<Vccs> vccs_src;
+
     // --- voltage-source / inductor branches (extra current unknowns) ---
-    struct Branch { std::string ref; int a, b; double value; };
+    // Dependent sources share the branch machinery: a VCVS/amp adds a branch
+    // whose KVL row is a constraint instead of a fixed voltage, and the
+    // current-controlled kinds add a 0 V "sense short" whose branch current
+    // is the control. dep_type: 0 = plain source/inductor sense short,
+    // 1 = floating VCVS (v(a)-v(b) = gain*(v(cp)-v(cn))), 2 = amp to ground
+    // (v(a) = gain*v(cp)), 3 = CCVS output (v(a)-v(b) = gain*i(sense)).
+    struct Branch {
+        std::string ref;
+        int a, b;
+        double value;
+        int dep_type = 0;
+        int cp = -1, cn = -1, sense_row = -1;
+        double gain = 0.0;
+    };
     std::vector<Branch> branches;
     bool seen_vdd = false;
     for (const auto& cc : c.comps) {
@@ -264,6 +241,54 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
             branches.push_back({cc.ref, N(cc.nodes[0]), -1, vdd});
         } else if (cc.kind == Kind::L) {
             branches.push_back({cc.ref, N(cc.nodes[0]), N(cc.nodes[1]), 0.0});
+        } else if (cc.kind == Kind::E || cc.kind == Kind::FDOPAMP) {
+            // floating dependent voltage source: v(out+) - v(out-) =
+            // gain*(v(ctrl+) - v(ctrl-))
+            Branch br{cc.ref, N(cc.nodes[0]), N(cc.nodes[1]), 0.0};
+            br.dep_type = 1;
+            br.cp = N(cc.nodes[2]);
+            br.cn = N(cc.nodes[3]);
+            br.gain = cc.estimate();
+            branches.push_back(br);
+        } else if (cc.kind == Kind::OPAMP || cc.kind == Kind::AMP) {
+            // amplifier: v(out) = gain*(v(in+) - v(in-)), output to ground.
+            // (AMP is the single-ended block: v(out) = gain*v(in).)
+            Branch br{cc.ref, N(cc.kind == Kind::OPAMP ? cc.nodes[2]
+                                                       : cc.nodes[1]),
+                      -1, 0.0};
+            br.dep_type = 2;
+            if (cc.kind == Kind::OPAMP) {
+                br.cp = N(cc.nodes[0]);
+                br.cn = N(cc.nodes[1]);
+            } else {
+                br.cp = N(cc.nodes[0]);
+                br.cn = -1;
+            }
+            br.gain = cc.estimate();
+            branches.push_back(br);
+        } else if (cc.kind == Kind::CCVS || cc.kind == Kind::CCCS) {
+            // The input port is a 0 V sense short carrying the control
+            // current; the dependent output is stamped by the source loops
+            // below (CCVS) or through the sense branch current (CCCS).
+            Branch sens{cc.ref + "__sense", N(cc.nodes[0]), N(cc.nodes[1]),
+                        0.0};
+            branches.push_back(sens);
+            if (cc.kind == Kind::CCVS) {
+                Branch br{cc.ref, N(cc.nodes[2]), N(cc.nodes[3]), 0.0};
+                br.dep_type = 3;
+                br.gain = cc.estimate();
+                br.sense_row = int(branches.size() - 1);
+                branches.push_back(br);
+            } else {
+                // CCCS: output current gain*i_sense flows op -> on; handled
+                // as a controlled current source, no branch row.
+                cccs_out.push_back({N(cc.nodes[2]), N(cc.nodes[3]),
+                                    int(branches.size() - 1), cc.estimate()});
+            }
+        } else if (cc.kind == Kind::G) {
+            // VCCS: i = g*(v(cp)-v(cn)) flows op -> on.
+            vccs_src.push_back({N(cc.nodes[0]), N(cc.nodes[1]),
+                                N(cc.nodes[2]), N(cc.nodes[3]), cc.estimate()});
         }
     }
     int nb = int(branches.size());
@@ -287,6 +312,37 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
         mos_wl.push_back({cc.param_estimate("W"), cc.param_estimate("L")});
         mos_model.push_back(cc.kind == Kind::NMOS ? &nmos_model : &pmos_model);
     }
+    // BJTs run on the large-signal exponential law here (the symbolic
+    // hybrid-pi is a linearization around an operating point someone else
+    // set); IS and BF come from the component's parameters, ro from its
+    // output conductance.
+    struct BjtRef {
+        std::string ref;
+        int C = -1, B = -1, E = -1;
+        double is = 0.0, beta = 100.0, go = 0.0;
+        bool pnp = false;
+    };
+    std::vector<BjtRef> bjts;
+    for (const auto& cc : c.comps) {
+        if (cc.kind != Kind::NPN && cc.kind != Kind::PNP) continue;
+        BjtRef b;
+        b.ref = cc.ref;
+        b.C = N(cc.nodes[0]);
+        b.B = N(cc.nodes[1]);
+        b.E = N(cc.nodes[2]);
+        b.is = cc.param_estimate("IS");
+        b.beta = cc.param_estimate("BF");
+        b.pnp = (cc.kind == Kind::PNP);
+        if (cc.param_enabled("ro")) {
+            const double ro = cc.param_estimate("ro");
+            if (ro > 0.0) b.go = 1.0 / ro;
+        }
+        bjts.push_back(b);
+    }
+    // The Newton step cap applies only when devices can creep across their
+    // region boundaries (or ride an exponential); a purely linear circuit
+    // takes the exact step.
+    const bool has_mos = !mos_wl.empty() || !bjts.empty();
 
     // Initial guess: all node voltages 0 (the standard SPICE start). A device
     // then starts off, but the gmin stepping below conditions every node, and
@@ -374,6 +430,7 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
     };
     const int n_mos = int(mos_model.size());
     std::vector<double> lim_vgs(n_mos, 0.0), lim_vds(n_mos, 0.0);
+    std::vector<double> lim_vbe(bjts.size(), 0.0);
 
     // `src_scale` scales every independent source for source stepping.
     double src_scale = 1.0;
@@ -422,7 +479,66 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
                 if (br.b >= 0) F[br.b] -= xx[row];
                 double vl = (br.a >= 0 ? xx[br.a] : 0.0) -
                             (br.b >= 0 ? xx[br.b] : 0.0);
-                F[row] += vl - br.value * src_scale;
+                if (br.dep_type == 0) {
+                    F[row] += vl - br.value * src_scale;
+                } else if (br.dep_type == 1) {
+                    // v(a) - v(b) = gain * (v(cp) - v(cn))
+                    if (br.a >= 0) J[row][br.a] += 1;
+                    if (br.b >= 0) J[row][br.b] -= 1;
+                    if (br.cp >= 0) J[row][br.cp] -= br.gain;
+                    if (br.cn >= 0) J[row][br.cn] += br.gain;
+                    double vc = (br.cp >= 0 ? xx[br.cp] : 0.0) -
+                                (br.cn >= 0 ? xx[br.cn] : 0.0);
+                    F[row] += vl - br.gain * vc;
+                } else if (br.dep_type == 2) {
+                    // v(a) = gain * (v(cp) - v(cn)); the amplifier's output
+                    // is referenced to ground (b < 0).
+                    if (br.a >= 0) J[row][br.a] += 1;
+                    if (br.cp >= 0) J[row][br.cp] -= br.gain;
+                    if (br.cn >= 0) J[row][br.cn] += br.gain;
+                    double vc = (br.cp >= 0 ? xx[br.cp] : 0.0) -
+                                (br.cn >= 0 ? xx[br.cn] : 0.0);
+                    F[row] += vl - br.gain * vc;
+                } else {
+                    // CCVS: v(a) - v(b) = gain * i(sense branch)
+                    if (br.a >= 0) J[row][br.a] += 1;
+                    if (br.b >= 0) J[row][br.b] -= 1;
+                    if (br.sense_row >= 0) {
+                        int srow = int(nodes.size()) + br.sense_row;
+                        J[row][srow] -= br.gain;
+                        F[row] += vl - br.gain * xx[srow];
+                    } else {
+                        F[row] += vl;
+                    }
+                }
+            }
+            // Controlled current sources: i = g*(v(cp)-v(cn)) (G) or
+            // gain*i(sense) (CCCS) flows op -> on.
+            for (const auto& v : vccs_src) {
+                double cur = v.g * ((v.cp >= 0 ? xx[v.cp] : 0.0) -
+                                    (v.cn >= 0 ? xx[v.cn] : 0.0));
+                if (v.op >= 0) {
+                    if (v.cp >= 0) J[v.op][v.cp] += v.g;
+                    if (v.cn >= 0) J[v.op][v.cn] -= v.g;
+                    F[v.op] += cur;
+                }
+                if (v.on >= 0) {
+                    if (v.cp >= 0) J[v.on][v.cp] -= v.g;
+                    if (v.cn >= 0) J[v.on][v.cn] += v.g;
+                    F[v.on] -= cur;
+                }
+            }
+            for (const auto& s : cccs_out) {
+                int srow = int(nodes.size()) + s.ctrl_row;
+                double cur = s.gain * xx[srow];
+                if (s.op >= 0) {
+                    J[s.op][srow] += s.gain;
+                    F[s.op] += cur;
+                }
+                if (s.on >= 0) {
+                    J[s.on][srow] -= s.gain;
+                    F[s.on] -= cur;
+                }
             }
             int mi = 0;
             for (const auto& cc : c.comps) {
@@ -464,6 +580,62 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
                 if (D >= 0) F[D] += e.id;
                 if (S >= 0) F[S] -= e.id;
             }
+            // BJTs: Ic = Is*exp(Vbe/VT) as a VCCS C<-E (or E<-C for a PNP),
+            // the base current Ib = Ic/BF as the base-emitter conductance
+            // gpi = gm/BF, and ro as a C-E conductance. Vbe is fetlim'd like
+            // a MOSFET's vgs: the exponential is the stiffest relation in the
+            // matrix, and an unconverged iterate must not fling it volts.
+            {
+                auto stamp_vccs_b = [&](int op, int on, int cp, int cn,
+                                        double gg) {
+                    if (op >= 0) {
+                        if (cp >= 0) J[op][cp] += gg;
+                        if (cn >= 0) J[op][cn] -= gg;
+                    }
+                    if (on >= 0) {
+                        if (cp >= 0) J[on][cp] -= gg;
+                        if (cn >= 0) J[on][cn] += gg;
+                    }
+                };
+                auto stamp_pair_b = [&](int p, int q, double gg) {
+                    if (p >= 0) J[p][p] += gg;
+                    if (q >= 0) J[q][q] += gg;
+                    if (p >= 0 && q >= 0) {
+                        J[p][q] -= gg;
+                        J[q][p] -= gg;
+                    }
+                };
+                int bi = 0;
+                for (const auto& b : bjts) {
+                    const double vbx = b.B >= 0 ? xx[b.B] : 0.0;
+                    const double vex = b.E >= 0 ? xx[b.E] : 0.0;
+                    const double vcx = b.C >= 0 ? xx[b.C] : 0.0;
+                    const double vbe = b.pnp ? vex - vbx : vbx - vex;
+                    const double vce = b.pnp ? vex - vcx : vcx - vex;
+                    lim_vbe[bi] = fetlim(vbe, lim_vbe[bi], 0.55);
+                    BjtEval e = eval_bjt(lim_vbe[bi], vce, b.is, b.beta, b.go);
+                    ++bi;
+                    if (!b.pnp) {
+                        stamp_vccs_b(b.C, b.E, b.B, b.E, e.gm);
+                        if (b.C >= 0) F[b.C] += e.ic;
+                        if (b.E >= 0) F[b.E] -= e.ic;
+                    } else {
+                        stamp_vccs_b(b.E, b.C, b.E, b.B, e.gm);
+                        if (b.E >= 0) F[b.E] += e.ic;
+                        if (b.C >= 0) F[b.C] -= e.ic;
+                    }
+                    // Base current Ib = Ic/BF enters the base for an NPN and
+                    // leaves it for a PNP (full value in the residual, the
+                    // gm/BF slope in the Jacobian -- a plain conductance
+                    // gpi*vbe would be ~VT-scaled too large).
+                    const double ib = e.ic / std::max(b.beta, 1.0);
+                    const double sb = b.pnp ? -1.0 : 1.0;
+                    if (b.B >= 0) F[b.B] += sb * ib;
+                    if (b.E >= 0) F[b.E] -= sb * ib;
+                    stamp_vccs_b(b.B, b.E, b.B, b.E, e.gpi);
+                    if (b.go > 0.0) stamp_pair_b(b.C, b.E, b.go);
+                }
+            }
 
             double fmax = 0.0;
             for (double f : F) fmax = std::max(fmax, std::fabs(f));
@@ -475,11 +647,15 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
             if (!solve_linear(J, rhs, dx)) return false;
             // Cap the node-voltage step so a near-singular iterate cannot throw
             // a node 1e14 volts away; fetlim keeps the device model sane.
+            // Only nonlinear (MOS) circuits need this: on a linear system the
+            // Newton direction is exact, and a damped step then never converges
+            // -- a 1e6-gain dependent source puts its output a million volts
+            // from the start and the cap moves a fraction of it per iteration.
             double vstep = 0.0;
             for (size_t i = 0; i < nodes.size(); ++i)
                 vstep = std::max(vstep, std::fabs(dx[i]));
             const double kStepLim = 1.0;
-            if (vstep > kStepLim) {
+            if (vstep > kStepLim && has_mos) {
                 double sc = kStepLim / vstep;
                 for (int i = 0; i < nvars; ++i) dx[i] *= sc;
             }
@@ -585,6 +761,22 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
         op.in_triode = e.region == MosRegion::Triode;
         out.mos.push_back(op);
         ++mi;
+    }
+    for (const auto& b : bjts) {
+        const double vbx = b.B >= 0 ? x[b.B] : 0.0;
+        const double vex = b.E >= 0 ? x[b.E] : 0.0;
+        const double vcx = b.C >= 0 ? x[b.C] : 0.0;
+        const double vbe = b.pnp ? vex - vbx : vbx - vex;
+        const double vce = b.pnp ? vex - vcx : vcx - vex;
+        BjtEval e = eval_bjt(vbe, vce, b.is, b.beta, b.go);
+        BjtOpPoint op;
+        op.ref = b.ref;
+        op.vbe = e.vbe;
+        op.vce = e.vce;
+        op.ic = e.ic;
+        op.ib = e.ic / std::max(b.beta, 1.0);
+        op.saturated = e.saturated;
+        out.bjt.push_back(op);
     }
     out.ok = true;
     return out;
@@ -798,8 +990,16 @@ TransientResult solve_transient_numeric(const Circuit& c,
         bool inductor = false;
         double inductance = 0.0;
         double iprev = 0.0;
+        int dep_type = 0;
+        int cp = -1, cn = -1, sense_row = -1;
+        double gain = 0.0;
     };
     std::vector<TBranch> branches;
+    // Controlled current sources (no branch row): CCCS and G.
+    struct CtrlIsrc { int op = -1, on = -1; int ctrl_row = -1; double gain = 0.0; };
+    std::vector<CtrlIsrc> cccs_out;
+    struct Vccs { int op = -1, on = -1, cp = -1, cn = -1; double g = 0.0; };
+    std::vector<Vccs> vccs_src;
     bool seen_vdd = false;
     for (const auto& cc : c.comps) {
         if (cc.kind == Kind::V) {
@@ -812,6 +1012,40 @@ TransientResult solve_transient_numeric(const Circuit& c,
         } else if (cc.kind == Kind::L) {
             branches.push_back({cc.ref, N(cc.nodes[0]), N(cc.nodes[1]), true,
                                 cc.estimate(), 0.0});
+        } else if (cc.kind == Kind::E || cc.kind == Kind::FDOPAMP) {
+            TBranch br{cc.ref, N(cc.nodes[0]), N(cc.nodes[1]), false, 0.0, 0.0};
+            br.dep_type = 1;
+            br.cp = N(cc.nodes[2]);
+            br.cn = N(cc.nodes[3]);
+            br.gain = cc.estimate();
+            branches.push_back(br);
+        } else if (cc.kind == Kind::OPAMP || cc.kind == Kind::AMP) {
+            TBranch br{cc.ref,
+                       N(cc.kind == Kind::OPAMP ? cc.nodes[2] : cc.nodes[1]),
+                       -1, false, 0.0, 0.0};
+            br.dep_type = 2;
+            br.cp = N(cc.nodes[0]);
+            br.cn = cc.kind == Kind::OPAMP ? N(cc.nodes[1]) : -1;
+            br.gain = cc.estimate();
+            branches.push_back(br);
+        } else if (cc.kind == Kind::CCVS || cc.kind == Kind::CCCS) {
+            TBranch sens{cc.ref + "__sense", N(cc.nodes[0]), N(cc.nodes[1]),
+                         false, 0.0, 0.0};
+            branches.push_back(sens);
+            if (cc.kind == Kind::CCVS) {
+                TBranch br{cc.ref, N(cc.nodes[2]), N(cc.nodes[3]), false, 0.0,
+                           0.0};
+                br.dep_type = 3;
+                br.gain = cc.estimate();
+                br.sense_row = int(branches.size() - 1);
+                branches.push_back(br);
+            } else {
+                cccs_out.push_back({N(cc.nodes[2]), N(cc.nodes[3]),
+                                    int(branches.size() - 1), cc.estimate()});
+            }
+        } else if (cc.kind == Kind::G) {
+            vccs_src.push_back({N(cc.nodes[0]), N(cc.nodes[1]), N(cc.nodes[2]),
+                                N(cc.nodes[3]), cc.estimate()});
         }
     }
     const int nb = int(branches.size());
@@ -853,6 +1087,9 @@ TransientResult solve_transient_numeric(const Circuit& c,
         out.error = "transient initial DC: " + dc.error;
         return out;
     }
+    // The per-step Newton cap applies only when devices can creep across
+    // their region boundaries; a linear circuit takes the exact step.
+    const bool has_mos = !dc.mos.empty() || !dc.bjt.empty();
 
     std::vector<double> x(nvars, 0.0);
     for (size_t i = 0; i < nodes.size(); ++i) {
@@ -872,21 +1109,19 @@ TransientResult solve_transient_numeric(const Circuit& c,
     for (auto& cap : caps)
         cap.vprev = node_v(cap.a, x) - node_v(cap.b, x);
 
-    // Region lock: the DC operating point decides each device's region, and
-    // that region (not the instantaneous bias) selects the equation for the
-    // entire transient. This is the back-of-envelope model used for hand
-    // analysis; it deliberately does not switch regions mid-run.
-    std::vector<MosRegion> locked_regions;
-    locked_regions.reserve(dc.mos.size());
-    for (const auto& op : dc.mos) locked_regions.push_back(op.region);
-
+    // Region: selected from the instantaneous bias each Newton iteration,
+    // exactly as the DC solve selects it. (An earlier revision locked each
+    // device's region to its t=0 operating point; that left a switching
+    // stage stuck in its pre-step region forever -- a step that turns a
+    // device on could never reach the on state.) fetlim limits the
+    // device-voltage creep per iteration, which is what keeps the region
+    // choice from oscillating.
     auto make_point = [&](double t, const std::vector<double>& xx) {
         TransientPoint p;
         p.t = t;
         for (size_t i = 0; i < nodes.size(); ++i) p.node_v[nodes[i]] = xx[i];
         for (int k = 0; k < nb; ++k)
             p.branch_i[branches[k].ref] = xx[nodes.size() + k];
-        int mi = 0;
         for (const auto& cc : c.comps) {
             if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS) continue;
             const MosModel& mm = (cc.kind == Kind::NMOS) ? nmos_model
@@ -895,14 +1130,9 @@ TransientResult solve_transient_numeric(const Circuit& c,
                       S = N(cc.nodes[2]);
             const double vgs = node_v(G, xx) - node_v(S, xx);
             const double vds = node_v(D, xx) - node_v(S, xx);
-            const MosRegion region = mi < int(locked_regions.size())
-                                         ? locked_regions[mi]
-                                         : MosRegion::Saturation;
-            MosEval e = eval_mos_locked(mm, cc.param_estimate("W"),
-                                        cc.param_estimate("L"), vgs, vds,
-                                        region);
+            MosEval e = eval_mos(mm, cc.param_estimate("W"),
+                                 cc.param_estimate("L"), vgs, vds);
             p.mos_region[cc.ref] = e.region;
-            ++mi;
         }
         return p;
     };
@@ -959,13 +1189,40 @@ TransientResult solve_transient_numeric(const Circuit& c,
                 if (a >= 0) F[a] += val;
                 if (b >= 0) F[b] -= val;
             }
+            // Controlled current sources (G: voltage-controlled; CCCS:
+            // sense-branch-current-controlled), i flows op -> on.
+            for (const auto& v : vccs_src) {
+                const double cur = v.g * (node_v(v.cp, xx) - node_v(v.cn, xx));
+                if (v.op >= 0) {
+                    if (v.cp >= 0) J[v.op][v.cp] += v.g;
+                    if (v.cn >= 0) J[v.op][v.cn] -= v.g;
+                    F[v.op] += cur;
+                }
+                if (v.on >= 0) {
+                    if (v.cp >= 0) J[v.on][v.cp] -= v.g;
+                    if (v.cn >= 0) J[v.on][v.cn] += v.g;
+                    F[v.on] -= cur;
+                }
+            }
+            for (const auto& s : cccs_out) {
+                const int srow = int(nodes.size()) + s.ctrl_row;
+                const double cur = s.gain * xx[srow];
+                if (s.op >= 0) {
+                    J[s.op][srow] += s.gain;
+                    F[s.op] += cur;
+                }
+                if (s.on >= 0) {
+                    J[s.on][srow] -= s.gain;
+                    F[s.on] -= cur;
+                }
+            }
             for (int k = 0; k < nb; ++k) {
                 const TBranch& br = branches[k];
                 const int row = int(nodes.size()) + k;
                 if (br.a >= 0) { J[br.a][row] += 1.0; F[br.a] += xx[row]; }
                 if (br.b >= 0) { J[br.b][row] -= 1.0; F[br.b] -= xx[row]; }
                 const double vl = node_v(br.a, xx) - node_v(br.b, xx);
-                if (!br.inductor) {
+                if (!br.inductor && br.dep_type == 0) {
                     const Component* src = c.find(br.ref);
                     const double val =
                         (src && src->kind == Kind::VDD)
@@ -975,6 +1232,32 @@ TransientResult solve_transient_numeric(const Circuit& c,
                     if (br.a >= 0) J[row][br.a] += 1.0;
                     if (br.b >= 0) J[row][br.b] -= 1.0;
                     F[row] += vl - val;
+                } else if (!br.inductor && br.dep_type == 1) {
+                    // v(a) - v(b) = gain * (v(cp) - v(cn))
+                    if (br.a >= 0) J[row][br.a] += 1.0;
+                    if (br.b >= 0) J[row][br.b] -= 1.0;
+                    if (br.cp >= 0) J[row][br.cp] -= br.gain;
+                    if (br.cn >= 0) J[row][br.cn] += br.gain;
+                    const double vc = node_v(br.cp, xx) - node_v(br.cn, xx);
+                    F[row] += vl - br.gain * vc;
+                } else if (!br.inductor && br.dep_type == 2) {
+                    // v(a) = gain * (v(cp) - v(cn)), output to ground.
+                    if (br.a >= 0) J[row][br.a] += 1.0;
+                    if (br.cp >= 0) J[row][br.cp] -= br.gain;
+                    if (br.cn >= 0) J[row][br.cn] += br.gain;
+                    const double vc = node_v(br.cp, xx) - node_v(br.cn, xx);
+                    F[row] += vl - br.gain * vc;
+                } else if (!br.inductor) {
+                    // CCVS: v(a) - v(b) = gain * i(sense branch)
+                    if (br.a >= 0) J[row][br.a] += 1.0;
+                    if (br.b >= 0) J[row][br.b] -= 1.0;
+                    if (br.sense_row >= 0) {
+                        const int srow = int(nodes.size()) + br.sense_row;
+                        J[row][srow] -= br.gain;
+                        F[row] += vl - br.gain * xx[srow];
+                    } else {
+                        F[row] += vl;
+                    }
                 } else {
                     const double req = br.inductance / h;
                     if (br.a >= 0) J[row][br.a] += 1.0;
@@ -992,12 +1275,8 @@ TransientResult solve_transient_numeric(const Circuit& c,
                           S = N(cc.nodes[2]);
                 const double vgs = node_v(G, xx) - node_v(S, xx);
                 const double vds = node_v(D, xx) - node_v(S, xx);
-                const MosRegion region = mi < int(locked_regions.size())
-                                             ? locked_regions[mi]
-                                             : MosRegion::Saturation;
-                MosEval e = eval_mos_locked(mm, cc.param_estimate("W"),
-                                            cc.param_estimate("L"), vgs, vds,
-                                            region);
+                MosEval e = eval_mos(mm, cc.param_estimate("W"),
+                                     cc.param_estimate("L"), vgs, vds);
                 ++mi;
                 auto stamp_vccs = [&](int op, int on, int cp, int cn,
                                       double gg) {
@@ -1026,10 +1305,12 @@ TransientResult solve_transient_numeric(const Circuit& c,
                 break;
             }
             if (!solve_linear(J, rhs, dx)) break;
+            // Same cap as the DC solve, and the same reason: only nonlinear
+            // circuits need a damped Newton step.
             double vstep = 0.0;
             for (size_t i = 0; i < nodes.size(); ++i)
                 vstep = std::max(vstep, std::fabs(dx[i]));
-            if (vstep > 1.0) {
+            if (vstep > 1.0 && has_mos) {
                 const double s = 1.0 / vstep;
                 for (double& d : dx) d *= s;
             }

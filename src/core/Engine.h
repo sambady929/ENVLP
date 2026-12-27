@@ -55,23 +55,25 @@ struct AnalysisResult {
     std::string pm_ENVLP_latex; // LaTeX form
 
     // Noise extras (present only for the noise analysis): the output-referred
-    // voltage noise density spectrum (Hz -> V/sqrt(Hz)), plus the input-referred
-    // current noise when the excitation is a current source.
+    // voltage noise density spectrum (Hz -> V/sqrt(Hz)).
     bool has_noise = false;
     std::vector<double> noise_f_hz;
     std::vector<double> noise_vout;   // V/sqrt(Hz)
-    double noise_vout_total = 0.0;    // integrated over the band (V rms)
     bool noise_input_is_current = false;
-    double noise_iin_total = 0.0;     // input-referred current noise (A rms)
-    // Symbolic (low-entropy) forms. `noise_ENVLP_text` holds the per-source and
-    // total PSD expressions (V^2/Hz), `noise_ENVLP_latex` their LaTeX; the
-    // integrated forms are in `noise_int_text` / `noise_int_latex`.
+    // Symbolic (low-entropy) form of the output noise density: the per-source
+    // sum with named transfers (text and LaTeX).
     std::string noise_ENVLP_text, noise_ENVLP_latex;
-    std::string noise_int_text, noise_int_latex;
 
     // The text and LaTeX report formatters both need the same metrics. Cache
     // them on the result so the sweep is evaluated only once.
     mutable std::shared_ptr<const Metrics> metrics_cache;
+    // Lazy cache of the normalized H(s) for mag_db_at/phase_deg_at: normal()
+    // is a full gcd over the dense rational, and the plot/export callers
+    // loop over hundreds of sweep points -- normalizing per point turned
+    // seconds of plotting into minutes. Filled on first use; a copied result
+    // simply refills it.
+    mutable GiNaC::ex h_norm;
+    mutable bool h_norm_valid = false;
 };
 
 // Throws std::runtime_error with a user-facing message.

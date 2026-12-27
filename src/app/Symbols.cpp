@@ -246,7 +246,6 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
         if (c.show_ref)
             dc.DrawText(text, wxPoint(int(cx - ts.x / 2.0 + c.label_dx),
                                       int(by0 - ts.y + c.label_dy)));
-        dc.SetTextForeground(kRefInk);
         dc.SetFont(base);
         return;
     }
@@ -407,9 +406,6 @@ void draw_symbol(wxDC& dc, const syms::Component& c, const Placement& pl,
     }
     dc.SetFont(base);
 }
-
-void symbol_bbox(const syms::Component& c, const Placement& pl, double& x0,
-                 double& y0, double& x1, double& y1); // in SymbolGeom.cpp
 
 wxBitmap symbol_swatch(syms::Kind k, int w, int h) {
     wxBitmap bmp(w, h);

@@ -102,6 +102,25 @@ ex gain_ex(const Component& c) {
     return ex(v);
 }
 
+// The VCVS gain in the amplifiers' named-symbol family (A_<ref>): a bare
+// 1e+06 in an expression is opaque, A_E1 is not. A gain of exactly 1
+// collapses to the literal 1 -- unity is both the commonest case and the
+// cleanest form, and printing "A_E1" for it would only add noise.
+ex vcvS_gain(ParamTable& pt, const Component& c) {
+    ex g = gain_ex(c);
+    double v = 0.0;
+    try {
+        v = GiNaC::ex_to<GiNaC::numeric>(g).to_double();
+    } catch (...) {
+        return g;
+    }
+    if (std::fabs(v - 1.0) < 1e-12) return ex(1);
+    std::string name = "A_" + c.ref;
+    ex sym = pt.get(name);
+    pt.set(name, v, UnitClass::Plain);
+    return sym;
+}
+
 // The symbolic value of a component, mirror-aware: a copy of a unit passive
 // contributes `mult * value_unit` (Rf = 6*Rin), so a copied R/C/L's own symbol
 // never appears and the ratio collapses to a number (Rf/Rin -> 6). The
@@ -484,20 +503,12 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
             "no ground reference (place a Ground symbol or name a node \"0\")");
 
     // A VDD rail that is not connected to anything else is electrically
-    // dangling; tie it to ground so analyses other than PSR still work.
-    {
-        std::map<std::string, int> uses;
-        for (const auto& c : circ.comps)
-            for (const auto& n : c.nodes)
-                if (n == "VDD") ++uses["VDD"];
-        // one use = the VDD symbol itself
-        if (uses["VDD"] <= 1) {
-            std::vector<std::string> keep;
-            for (const auto& nd : nodes)
-                if (nd != "VDD") keep.push_back(nd);
-            nodes.swap(keep);
-        }
-    }
+    // dangling -- but it is NOT a problem for the solve: the rail is driven
+    // by its own ideal source (v(VDD) = VDD, branch current zero) and nothing
+    // else touches it, so every analysis stays well-conditioned and unaffected.
+    // (An earlier version dropped the node from the system here, which left
+    // the source's KVL row as 0 = VDD -- a singular matrix for exactly the
+    // circuits that were supposed to keep working.)
 
     // --- unknown ordering: node voltages, then branch currents ----------
     for (const auto& nd : nodes) {
@@ -557,30 +568,12 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
     // an expanded polynomial afterwards. A conductance 1/R is recognised by
     // the `R` symbol's class, so this covers both standalone resistors and a
     // device's output resistance (ro) / rpi / rd alike.
-    //
-    // Nodes are canonicalised so a rail held at AC ground by an ideal source
-    // (other than the driven input) counts as node "0": that is what makes a
-    // resistor to VDD and an output resistance to ground genuinely parallel.
-    std::set<std::string> acg;
-    acg.insert("0");
-    for (bool ch = true; ch;) {
-        ch = false;
-        auto add = [&](const std::string& n) {
-            std::string k = (n == "GND") ? "0" : n;
-            if (acg.insert(k).second) ch = true;
-        };
-        for (const auto& c : circ.comps) {
-            if (c.kind == Kind::V && c.ref != input_ref) {
-                bool a = acg.count(c.nodes[0] == "GND" ? "0" : c.nodes[0]) != 0;
-                bool b = acg.count(c.nodes[1] == "GND" ? "0" : c.nodes[1]) != 0;
-                if (a) add(c.nodes[1]);
-                if (b) add(c.nodes[0]);
-            } else if (c.kind == Kind::VDD && c.ref != input_ref) {
-                add(c.nodes[0]);
-            }
-        }
-    }
-    auto acg_rank = [&](int i) -> long long {
+    // (An earlier revision built an AC-ground canonicalisation set here --
+    // rails held at ground by an ideal source folded into node "0" so a
+    // resistor to VDD could combine with an output resistance to ground.
+    // The set was never consulted: the combining below keys on the raw node
+    // ranks. The dead computation is gone; results were always correct.)
+    auto node_rank = [&](int i) -> long long {
         // rank an idx: ground (-1) is 0; nodes are 1..n
         return i < 0 ? 0 : (long long)i + 1;
     };
@@ -627,7 +620,7 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
         return true;
     };
     auto defer_adm = [&](int a, int b2, const ex& y) {
-        long long ra = acg_rank(a), rb = acg_rank(b2);
+        long long ra = node_rank(a), rb = node_rank(b2);
         if (ra == rb) return;              // shunt to the same node: ignore
         auto key = ra < rb ? std::make_pair(ra, rb)
                            : std::make_pair(rb, ra);
@@ -801,7 +794,7 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
         }
         case Kind::E: {
             // voltage-controlled voltage source: v(op)-v(on) = gain*(v(cp)-v(cn))
-            ex gain = gain_ex(c);
+            ex gain = vcvS_gain(sys.params, c);
             int op = idx(nd[0]), on = idx(nd[1]), cp = idx(nd[2]), cn = idx(nd[3]);
             int k = sys.branch_idx.at(c.ref);
             if (op >= 0) {
@@ -817,7 +810,7 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
             break;
         }
         case Kind::G: {
-            ex g = gain_ex(c);
+            ex g = amp_gm(sys.params, c);
             stamp_vccs(idx(nd[0]), idx(nd[1]), idx(nd[2]), idx(nd[3]), g);
             break;
         }
@@ -1034,22 +1027,24 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
             break;
         }
         case Kind::CCVS: {
-            // current-controlled voltage source: v(out+) - v(out-) = gain*i_ctrl
+            // current-controlled voltage source: v(out+) - v(out-) = gain*i_ctrl.
+            // Two branches: the input port is a SHORT carrying the control
+            // current (branch "s"), and the output is a floating dependent
+            // source driven by it (branch "o"). One shared branch cannot
+            // carry both currents -- the old stamp mixed the input short and
+            // the output constraint into a single row, which neither shorted
+            // the input nor put the gain on the output voltage.
             ex gain = gain_ex(c);
             int cp = idx(nd[0]), cn = idx(nd[1]);
             int op = idx(nd[2]), on = idx(nd[3]);
-            int k = sys.branch_idx.at(c.ref);
-            if (cp >= 0) sys.Y(k, cp) += 1; // input short
-            if (cn >= 0) sys.Y(k, cn) -= 1;
-            if (op >= 0) {
-                sys.Y(op, k) += 1;
-                sys.Y(k, op) += 1;
-            }
-            if (on >= 0) {
-                sys.Y(on, k) -= 1;
-                sys.Y(k, on) -= 1;
-            }
-            if (cp >= 0) sys.Y(k, k) -= gain; // -gain * i_ctrl
+            int ks = sys.branch_idx.at(branch_key(c.ref, "s"));
+            int ko = sys.branch_idx.at(branch_key(c.ref, "o"));
+            // input port: v(cp) - v(cn) = 0, carrying i_ctrl (s) cp -> cn.
+            stamp_branch(cp, cn, ks);
+            // output: floating dependent source, i_o flows op -> on.
+            stamp_branch(op, on, ko);
+            // row ko: v(op) - v(on) - gain*i_s = 0.
+            if (ks >= 0) sys.Y(ko, ks) -= gain;
             break;
         }
         case Kind::IS:
@@ -1252,24 +1247,19 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
         }
         case Kind::FDOPAMP: {
             // fully differential: v(out+)-v(out-) = A*(v(in+)-v(in-)); A symbolic.
+            // The output is ONE floating branch between out+ and out- (a
+            // single branch current), not two grounded sources: stamping
+            // each output against ground pinned the common mode to A*vid and
+            // broke any load referenced to ground on out-.
             ex gain = amp_gain(sys.params, c);
             ex gbw = amp_gbw(sys.params, c);
             int ip = idx(nd[0]), im = idx(nd[1]);
             int op = idx(nd[2]), on = idx(nd[3]);
-            int kp = sys.branch_idx.at(branch_key(c.ref, "p"));
-            int kn = sys.branch_idx.at(branch_key(c.ref, "n"));
-            stamp_branch(op, -1, kp);
-            stamp_branch(on, -1, kn);
-            if (im >= 0) {
-                sys.Y(kp, im) += gain;
-                sys.Y(kn, im) += gain;
-            }
-            if (ip >= 0) {
-                sys.Y(kp, ip) -= gain;
-                sys.Y(kn, ip) -= gain;
-            }
-            // v(out+) - v(out-) constraint (row kp already couples op-on)
-            if (on >= 0) sys.Y(kp, on) -= 1;
+            int k = sys.branch_idx.at(branch_key(c.ref, ""));
+            // i_k flows out+ -> out-; row k: v(op) - v(on) = gain*(v(ip)-v(im)).
+            stamp_branch(op, on, k);
+            if (ip >= 0) sys.Y(k, ip) -= gain;
+            if (im >= 0) sys.Y(k, im) += gain;
             // The amplifier's own parasitics (off by default): the
             // differential input impedance and capacitance, and the
             // differential output impedance and capacitance (between the two
@@ -1283,13 +1273,14 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
                 stamp_adm(op, on, ex(1) / reg_param(sys.params, c, "Rout"));
             if (!dc_mode && c.param_enabled("Cout") && op >= 0 && on >= 0)
                 stamp_cap(op, on, reg_param(sys.params, c, "Cout"));
-            // GBW: add the dominant pole (s/w0)*(v(op) - v(on)) to the kp row.
-            // `gbw` is already the *angular* gain-bandwidth (rad/s) -- amp_gbw
-            // registers 2*pi*GBW_Hz -- so the extra 2*pi here double-counted it
-            // and folded 1/(2*pi) into the printed coefficient.
+            // GBW: add the dominant pole (s/w0)*(v(op) - v(on)) to row k, so
+            // (1 + s*A/GBW)*(v(op)-v(on)) = A*vid. `gbw` is already the
+            // *angular* gain-bandwidth (rad/s) -- amp_gbw registers
+            // 2*pi*GBW_Hz -- so the extra 2*pi here double-counted it and
+            // folded 1/(2*pi) into the printed coefficient.
             if (c.param_enabled("GBW") && c.param_estimate("GBW") > 0.0) {
-                if (op >= 0) sys.Y(kp, op) += s * gain / gbw;
-                if (on >= 0) sys.Y(kp, on) -= s * gain / gbw;
+                if (op >= 0) sys.Y(k, op) += s * gain / gbw;
+                if (on >= 0) sys.Y(k, on) -= s * gain / gbw;
             }
             break;
         }
@@ -1434,13 +1425,7 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
 }
 
 std::vector<TimeConstant> open_circuit_time_constants(
-    const Circuit& cin, const std::string& input_ref, ParamTable& params) {
-    return open_circuit_time_constants(cin, input_ref, params,
-                                       std::set<std::string>{});
-}
-
-std::vector<TimeConstant> open_circuit_time_constants(
-    const Circuit& cin, const std::string& input_ref, ParamTable& params,
+    const Circuit& cin, ParamTable& params,
     const std::set<std::string>& used_nodes) {
     Circuit c = cin;
     resolve_mirrors(c);
@@ -1521,7 +1506,10 @@ std::vector<TimeConstant> open_circuit_time_constants(
         int ia = node_of(na), ib = node_of(nb);
         if (ia == -2 || ib == -2) return ex(0);
         matrix rhs(sys.n, 1);
-        // 1 A into `na`, out of `nb` (matches the SPICE current-source stamp).
+        // 1 A into `na`, out of `nb`: the port resistance is (Va - Vb) per
+        // ampere. (This test-current injection is deliberately NOT the
+        // SPICE current-source stamp -- that one drives the circuit, this
+        // one measures it.)
         if (ia >= 0) rhs(ia, 0) += 1;
         if (ib >= 0) rhs(ib, 0) -= 1;
         ex va = ia >= 0 ? (mna_column(sys, rhs, ia) / det).normal() : ex(0);
@@ -1626,13 +1614,14 @@ std::vector<TimeConstant> open_circuit_time_constants(
             add_tc(ENVLP_name, a, b, true, sym);
         }
     }
-    // Report the smallest (dominant) time constants first, matching the hand
-    // method of starting from the dominant element.
+    // Report the dominant (largest-tau) time constants first, matching the
+    // hand method of starting from the dominant element. (Dominant = the
+    // slowest pole = the biggest tau; an earlier comment called it the
+    // "smallest" while the sort correctly put it first.)
     std::sort(out.begin(), out.end(),
               [](const TimeConstant& a, const TimeConstant& b) {
                   return a.tau_value > b.tau_value;
               });
-    (void)input_ref;
     return out;
 }
 

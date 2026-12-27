@@ -86,18 +86,13 @@ pacman -S --needed base-devel git mingw-w64-ucrt-x86_64-toolchain \
     mingw-w64-ucrt-x86_64-wxwidgets3.3-common-libs \
     mingw-w64-ucrt-x86_64-wxwidgets3.3-msw \
     mingw-w64-ucrt-x86_64-wxwidgets3.3-msw-libs \
-    mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-ginac \
+    mingw-w64-ucrt-x86_64-gmp \
     mingw-w64-ucrt-x86_64-readline
 ```
 
-MSYS2 packages GiNaC (with CLN and GMP), so there is nothing to build first:
-
-```bash
-pacman -S --needed ... mingw-w64-ucrt-x86_64-ginac
-```
-
-If you would rather build them yourself — or you want the patched CLN the
-WebAssembly build uses — `tools/build_deps.sh` does that into any prefix:
+MSYS2 packages **no** GiNaC (and no CLN), so the symbolic dependencies are
+built by `tools/build_deps.sh` into any prefix — this is also the path that
+gets the patched CLN the WebAssembly build uses:
 
 ```bash
 bash tools/build_deps.sh --prefix /ucrt64
@@ -178,7 +173,8 @@ Two artifacts, one per audience:
 powershell -ExecutionPolicy Bypass -File tools/make_portable.ps1
 #   -> dist/ENVLP-<version>-win64/        (the app, its runtime DLLs, the
 #                                          MathJax/Plotly bundles, the
-#                                          examples and the browser build)
+#                                          examples, and web/ when the
+#                                          browser engine was built)
 #   -> dist/ENVLP-<version>-win64.zip
 ```
 
@@ -191,8 +187,10 @@ bash tools/make_source_release.sh
 Both are self-contained: the Windows one needs nothing installed (copy the
 folder anywhere, including a USB stick), and the source one builds against the
 system's wxWidgets, GiNaC and Lua with the commands in `BUILD.txt` inside the
-archive. The Windows release also carries the browser build under `web/`, so one
-download gives you the desktop app and a site to host.
+archive. The Windows release carries the browser build under `web/` **only if
+the engine was built before packaging** (`bash tools/build_web.sh`); the tag
+workflow does not build it, so run that step locally (or point an embed at the
+GitHub Pages site the `pages` workflow publishes, which is always current).
 
 ### Portable release on Windows (no install)
 
@@ -246,27 +244,39 @@ workflow decodes them and runs `tools/sign.ps1` before uploading.
    canvas to place it. While the ghost follows the cursor, **Space** rotates,
    **Shift+Space / Ctrl+Space** flip, **Esc** cancels.
 2. **Wire (W)**: click to start (a red dot marks the snap point), then click
-   the destination — a pin or any grid point. **Space** while wiring swaps the
-   route between horizontal-first and vertical-first. A wire that ends on
-   another wire's endpoint joins it into one continuous wire; ending in the
-   middle of another leaves a junction dot. A wire that merely crosses another
-   stays a crossover and is not connected. Moving a component drags the wires
-   attached to its pins.
-3. **Net labels**: select a wire and type its **Net name** in the properties
+   the destination. The cursor snaps magnetically, Virtuoso-style: to a pin,
+   to a point on a nearby wire (wiring into the middle of another wire
+   T-connects exactly where you clicked), or to the grid. **Space** while
+   wiring swaps the route between horizontal-first and vertical-first. A wire
+   that ends on another wire's endpoint joins it into one continuous wire;
+   ending in the middle of another leaves a junction dot. A wire that merely
+   crosses another stays a crossover and is not connected. Moving a component
+   drags the wires attached to its pins, stretched and kept orthogonal — the
+   re-route never drops a corner on another wire, so no stray solder dots
+   appear mid-drag.
+3. **Editing wires**: drag a wire's *body* to stretch that segment — it moves
+   perpendicular to itself, its neighbours stretch, and a pin-bound end gets
+   a jog beside the pin instead of tearing off. Drag a wire's *bend* (or a
+   free end) to move the vertex in 2D while its neighbours stretch. Wires
+   that share a vertex, and net labels anchored on one, ride along. Every
+   drag is a single undo step (**Ctrl+Z**).
+4. **Net labels**: select a wire and type its **Net name** in the properties
    panel, or press **N** to place several labels at once — type space-separated
    names (`out in`) and click each net.
-4. Place at least one **Ground** symbol.
-5. Add **analysis cards** with the *+ Add* picker on the right. Each card has
+5. Place at least one **Ground** symbol.
+6. Add **analysis cards** with the *+ Add* picker on the right. Each card has
    its own **Run** button. Fill in the input source (`in`) and the output
    (`out`), e.g. `V(out)`.
-6. **Clicking a component replaces the analysis column with that component's
+7. **Clicking a component replaces the analysis column with that component's
    editor** — value, model parameters, "copy of". Click empty canvas to bring
    the analysis cards back.
-7. Pan with a right-drag, zoom with the wheel; **F** frames all components.
+8. Pan with a right-drag, zoom with the wheel; **F** frames all components.
    Read the report in **Results**, the plot in **Plot**.
 
 To select several components, drag a box on empty canvas with the Select tool
-(or Shift-click to add/remove); the group moves and rotates together.
+(or Shift-click to add/remove); the group moves and rotates together, and the
+wires you selected travel with it (pin-bound ends stay on their pins, so a
+wire pinned to an outside part stretches instead of tearing off).
 
 ### Negligible terms
 

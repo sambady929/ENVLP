@@ -34,7 +34,6 @@ const ED = {
   valBoxes: new Map(),  // component ref -> last drawn value box (world units)
   wireSel: new Set(),   // selected wire indices (a marquee takes them all)
   selWire: -1,          // the wire under the cursor / last clicked
-  selSeg: -1,           // the segment of that wire (a wire drag moves it)
   selLabel: -1,         // selected net label
   drag: null,           // {mode:'move'|'marquee'|'pan'|'wire', ...}
   wireFrom: null,       // {x,y,pin:{ref,index}|null} -- the point a wire starts from
@@ -48,6 +47,7 @@ const ED = {
   pan: { x: 0, y: 0 },  // view offset in world units
   zoom: 1,
   mouse: { x: 0, y: 0 },
+  mouseRaw: { x: 0, y: 0 }, // the un-snapped world point under the cursor
   palette: [],
   paletteGroup: 'part', // which palette tab is showing: electrical parts or notation
   // The drawing starts clean, like a datasheet; the HUD turns the editing
@@ -1234,7 +1234,7 @@ function drawLabels(ctx, doc) {
 }
 
 function drawWirePreview(ctx) {
-  const a = ED.wireFrom, b = ED.mouse;
+  const a = ED.wireFrom, b = snapWireTarget(ED.mouseRaw);
   ctx.strokeStyle = '#2f6fed';
   ctx.lineWidth = 1.6;
   ctx.setLineDash([5, 4]);
@@ -1267,7 +1267,7 @@ function drawHud(ctx, W, H) {
   } else if (ED.tool === 'wire') {
     hint = ED.wireFrom
       ? 'click each corner; click a pin to end (Enter/Esc)'
-      : 'click a pin or a point to start a wire';
+      : 'click a pin or a wire to start; the cursor snaps to both';
   } else if (ED.selLabel >= 0) {
     hint = 'net name selected — drag to move, edit the name on the right, Del removes it';
   } else if (ED.selWire >= 0) {
@@ -1350,6 +1350,44 @@ function hitWireSeg(w) {
   }
   return best;
 }
+// A grabbable wire *vertex*: a bend or a free end that no pin holds. Pin-bound
+// ends are skipped (the pin stays where it is); interior pin bindings are not
+// visible in the geometry, so the backend rejects them. Dragging a vertex
+// moves it in 2D while its neighbours stretch -- the Virtuoso corner grab.
+function hitWireVertex(w) {
+  let best = null, bd = 8 / ED.zoom;
+  for (const wire of ED.doc.wires || []) {
+    const n = wire.pts.length;
+    if (n < 2) continue;
+    for (let k = 0; k < n; ++k) {
+      if (k === 0 && wire.a && wire.a.pin) continue;
+      if (k + 1 === n && wire.b && wire.b.pin) continue;
+      const d = Math.hypot(w.x - wire.pts[k][0], w.y - wire.pts[k][1]);
+      if (d < bd) { bd = d; best = { wire: wire.i, vertex: k }; }
+    }
+  }
+  return best;
+}
+// Where the wire tool's next vertex lands: a pin under the cursor, else a
+// point on a nearby wire (magnetic snap -- wiring into the middle of another
+// wire T-connects exactly where the user clicked), else the grid point.
+function snapWireTarget(w) {
+  const pin = hitPin(w);
+  if (pin) return { x: pin.x, y: pin.y, pin };
+  let best = null, bd = 6 / ED.zoom;
+  for (const wire of ED.doc.wires || []) {
+    for (let i = 1; i < wire.pts.length; ++i) {
+      const [x0, y0] = wire.pts[i - 1], [x1, y1] = wire.pts[i];
+      const vx = x1 - x0, vy = y1 - y0, L2 = vx * vx + vy * vy;
+      let t = L2 ? ((w.x - x0) * vx + (w.y - y0) * vy) / L2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const qx = x0 + t * vx, qy = y0 + t * vy;
+      const d = Math.hypot(w.x - qx, w.y - qy);
+      if (d < bd) { bd = d; best = { x: qx, y: qy, pin: null }; }
+    }
+  }
+  return best || { x: snap(w.x), y: snap(w.y), pin: null };
+}
 // A net label under the cursor (so it can be selected and deleted).
 function hitLabel(w) {
   const ctx = canvas().getContext('2d');
@@ -1430,7 +1468,7 @@ function bindCanvas() {
     const li = hitLabel(w);
     if (li >= 0) {
       ED.selection.clear();
-      ED.selWire = -1; ED.selSeg = -1;
+      ED.selWire = -1;
       ED.selLabel = li;
       const l = ED.doc.labels[li];
       ED.drag = {
@@ -1452,7 +1490,7 @@ function bindCanvas() {
       if (cc) {
         ED.selection.clear();
         ED.selection.add(labelRef);
-        ED.selWire = -1; ED.selSeg = -1;
+        ED.selWire = -1;
         ED.drag = {
           mode: 'ref', ref: labelRef, sx: w.x, sy: w.y,
           ox: Number(cc.label_dx) || 0, oy: Number(cc.label_dy) || 0,
@@ -1468,7 +1506,7 @@ function bindCanvas() {
       if (cc) {
         ED.selection.clear();
         ED.selection.add(valueRef);
-        ED.selWire = -1; ED.selSeg = -1;
+        ED.selWire = -1;
         ED.drag = {
           mode: 'value', ref: valueRef, sx: w.x, sy: w.y,
           ox: Number(cc.value_dx) || 0, oy: Number(cc.value_dy) || 0,
@@ -1508,7 +1546,7 @@ function bindCanvas() {
         ED.selection.add(comp.ref);
         ED.wireSel.clear();
       }
-      ED.selWire = -1; ED.selSeg = -1;
+      ED.selWire = -1;
       ED.drag = {
         mode: 'move', sx: w.x, sy: w.y,        origin: new Map(Array.from(ED.selection).map((r) => {
           const cc = (ED.doc.components || []).find((x) => x.ref === r);
@@ -1520,6 +1558,43 @@ function bindCanvas() {
       docSet([{ op: 'begin' }]);
       afterChange();
       return;
+    }
+    // A grab on a wire's *vertex* (a bend or a free end) moves that vertex
+    // in 2D while its neighbours stretch -- the Virtuoso corner grab. The
+    // carry (other wires' vertices and labels sharing the point) is recorded
+    // by identity at drag start, so it tracks the whole gesture instead of
+    // freezing after the first step.
+    const vhit = hitWireVertex(w);
+    if (vhit) {
+      const wire = (ED.doc.wires || []).find((x) => x.i === vhit.wire);
+      if (wire) {
+        const vx = wire.pts[vhit.vertex][0], vy = wire.pts[vhit.vertex][1];
+        const carry = [];
+        const lab = [];
+        for (const ow of ED.doc.wires || []) {
+          if (ow.i === vhit.wire) continue;
+          for (let q = 0; q < ow.pts.length; ++q) {
+            if (q === 0 && ow.a && ow.a.pin) continue;
+            if (q + 1 === ow.pts.length && ow.b && ow.b.pin) continue;
+            if (ow.pts[q][0] === vx && ow.pts[q][1] === vy)
+              carry.push(ow.i + ':' + q);
+          }
+        }
+        for (const l of ED.doc.labels || [])
+          if (l.ax === vx && l.ay === vy) lab.push(String(l.i));
+        ED.selection.clear();
+        ED.wireSel.clear();
+        ED.wireSel.add(vhit.wire);
+        ED.selWire = vhit.wire;
+        ED.drag = {
+          mode: 'wvertex', wire: vhit.wire, vertex: vhit.vertex,
+          sx: w.x, sy: w.y, lastDx: 0, lastDy: 0,
+          carry: carry.join(','), labels: lab.join(','),
+        };
+        docSet([{ op: 'begin' }]);
+        afterChange();
+        return;
+      }
     }
     const wh = hitWireSeg(w);
     if (wh) {
@@ -1542,7 +1617,6 @@ function bindCanvas() {
       ED.selection.clear();
       ED.wireSel.clear();
       ED.selWire = wh.wire;
-      ED.selSeg = wh.seg;
       // Grabbing a wire drags the *segment* under the cursor: it moves
       // perpendicular to itself, so its neighbours stretch instead of the
       // whole route going diagonal.
@@ -1576,6 +1650,7 @@ function bindCanvas() {
   c.addEventListener('mousemove', (e) => {
     const w = toWorld(e.clientX, e.clientY);
     ED.mouse = { x: snap(w.x), y: snap(w.y) };
+    ED.mouseRaw = { x: w.x, y: w.y };
     if (ED.wireDrag) {
       // A drag in the wire tool: the wire follows the cursor, and releasing
       // commits it.
@@ -1639,6 +1714,22 @@ function bindCanvas() {
       docSet([{ op: 'move_wire', wire: ED.drag.wire, seg: ED.drag.seg, dx: ddx, dy: ddy }]);
       return;
     }
+    if (ED.drag.mode === 'wvertex') {
+      // The vertex drag: send the step since the last event. The backend
+      // moves the vertex and the carry list by it -- by identity, so the
+      // carry keeps tracking for the whole gesture.
+      const dx = snap(w.x - ED.drag.sx), dy = snap(w.y - ED.drag.sy);
+      if (!dx && !dy) return;
+      const ddx = dx - ED.drag.lastDx;
+      const ddy = dy - ED.drag.lastDy;
+      if (!ddx && !ddy) return;
+      ED.drag.lastDx = dx;
+      ED.drag.lastDy = dy;
+      docSet([{ op: 'move_vertex', wire: ED.drag.wire,
+                vertex: ED.drag.vertex, dx: ddx, dy: ddy,
+                carry: ED.drag.carry, labels: ED.drag.labels }]);
+      return;
+    }
     if (ED.drag.mode === 'label') {
       // Move only the displayed text point; its anchor stays attached to the
       // net, so dragging a name never changes connectivity.
@@ -1690,9 +1781,9 @@ function bindCanvas() {
       const drag = ED.wireDrag;
       ED.wireDrag = null;
       if (drag.moved) {
-        const pin = hitPin({ x: ED.mouse.x, y: ED.mouse.y });
-        wireCommit(pin ? { x: pin.x, y: pin.y, pin }
-                       : { x: ED.mouse.x, y: ED.mouse.y, pin: null });
+        // The same magnetic target a click uses (pin > nearby wire > grid),
+        // so the drag-release lands exactly where the click path would.
+        wireCommit(snapWireTarget(ED.mouseRaw));
         endWiring();
       }
       return;
@@ -1716,6 +1807,7 @@ function bindCanvas() {
     }
     if (ED.drag && ED.drag.mode === 'move') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'wire') docSet([{ op: 'end' }]);
+    if (ED.drag && ED.drag.mode === 'wvertex') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'label') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'ref') docSet([{ op: 'end' }]);
     if (ED.drag && ED.drag.mode === 'value') docSet([{ op: 'end' }]);
@@ -1770,7 +1862,7 @@ function bindKeys() {
       ED.labelQueue = [];
       ED.tool = 'select';
       ED.selection.clear();
-      ED.selWire = -1; ED.selSeg = -1; ED.selLabel = -1;
+      ED.selWire = -1; ED.selLabel = -1;
       setStatus('');
       syncTools(); syncPalette(); afterChange();
       return;
@@ -2048,7 +2140,6 @@ function endWiring() {
   // no longer meaningful.
   ED.wireSel.clear();
   ED.selWire = -1;
-  ED.selSeg = -1;
   // Always run the join normaliser on finish. It is global: it merges every
   // collinear overlap, including L+L and overlaps that are not at an endpoint.
   if (wi >= 0) docSet([{ op: 'join', wire: wi }]);
@@ -2058,10 +2149,9 @@ function endWiring() {
 // A click in the wire tool: the first one starts the wire, every later one
 // commits a segment and continues from there (the desktop's behaviour).
 function wireClick(w) {
-  const pin = hitPin(w);
-  const target = pin
-    ? { x: pin.x, y: pin.y, pin }
-    : { x: snap(w.x), y: snap(w.y), pin: null };
+  // Magnetic target: a pin under the cursor, else a point on a nearby wire,
+  // else the grid point -- the same rule the preview shows.
+  const target = snapWireTarget(w);
   if (!ED.wireFrom) {
     ED.wireFrom = target;
     ED.wirePts = [{ x: target.x, y: target.y }];

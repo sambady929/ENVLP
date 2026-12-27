@@ -16,6 +16,7 @@ class PalettePanel;
 class PropertiesPanel;
 class AnalysisPanel;
 class AnalysisResultsFrame;
+class FlatButton;
 
 // One open schematic: the document, its panes and its right-hand column.
 // Each tab in the main notebook owns one of these, so every schematic keeps
@@ -41,7 +42,7 @@ class MainFrame : public wxFrame {
 public:
     MainFrame();
 
-    void open_path(const wxString& p); // open a .scx in a new tab
+    void open_path(const wxString& p); // open an .envlp/.scx in a new tab
 
 protected:
     // Application-wide key handling: runs before the focused child so that
@@ -56,7 +57,11 @@ private:
 
     PalettePanel* palette_ = nullptr;
     AnalysisResultsFrame* results_frame_ = nullptr;
-    wxToolBar* toolbar_ = nullptr;
+    // The flat tool row across the top of the window (a white bar with the
+    // tools on the left, the way the web front-end's header reads).
+    wxPanel* toolbar_ = nullptr;
+    FlatButton* tool_select_ = nullptr;
+    FlatButton* tool_wire_ = nullptr;
     wxAuiNotebook* book_ = nullptr;
     wxSplitterWindow* sp_main_ = nullptr;
 
@@ -112,6 +117,7 @@ private:
     void on_copy(wxCommandEvent&);
     void on_paste(wxCommandEvent&);
     void on_tab_close(wxCommandEvent&);
+    void on_net_label(wxCommandEvent&);
 
     // plumbing
     void document_changed();

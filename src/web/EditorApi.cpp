@@ -43,6 +43,12 @@ struct ClipComp {
 struct ClipWire {
     std::vector<envlp::Pt> pts;
     envlp::WireEnd a, b;
+    // The authored interior geometry. A copy that keeps only the rendered
+    // polyline would be re-derived from empty waypoints on the next sync,
+    // losing every corner (and every interior pin crossing) -- the paste
+    // must carry the route the user actually drew.
+    std::vector<envlp::Pt> waypoints;
+    std::vector<envlp::Wire::PinPoint> pin_points;
 };
 std::vector<ClipComp> g_clip_comps;
 std::vector<ClipWire> g_clip_wires;
@@ -62,6 +68,33 @@ std::string unesc(const std::string& s) {
                 case 'n': o += '\n'; break;
                 case 't': o += '\t'; break;
                 case 'r': o += '\r'; break;
+                case 'u': {
+                    // \uXXXX: JSON.stringify emits these for control
+                    // characters; decode the code point as UTF-8.
+                    unsigned cp = 0;
+                    bool ok = true;
+                    for (int k = 0; k < 4 && i + 1 < s.size(); ++k) {
+                        char h = s[++i];
+                        unsigned v;
+                        if (h >= '0' && h <= '9') v = unsigned(h - '0');
+                        else if (h >= 'a' && h <= 'f') v = unsigned(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') v = unsigned(h - 'A' + 10);
+                        else { ok = false; break; }
+                        cp = cp * 16 + v;
+                    }
+                    if (!ok) { o += 'u'; break; }
+                    if (cp < 0x80) {
+                        o += char(cp);
+                    } else if (cp < 0x800) {
+                        o += char(0xC0 | (cp >> 6));
+                        o += char(0x80 | (cp & 0x3F));
+                    } else {
+                        o += char(0xE0 | (cp >> 12));
+                        o += char(0x80 | ((cp >> 6) & 0x3F));
+                        o += char(0x80 | (cp & 0x3F));
+                    }
+                    break;
+                }
                 default: o += c; break;
             }
         } else {
@@ -172,8 +205,17 @@ const char* dup(const std::string& s) {
     std::memcpy(p, s.c_str(), s.size() + 1);
     return p;
 }
-const char* err_json(const std::string& msg) {
-    return dup(std::string("{\"ok\":false,\"error\":") + q(msg) + "}");
+
+// The failure response for a document operation: the CURRENT geometry with
+// ok/error spliced in. The front-end keeps drawing the sheet -- and stays in
+// sync with the backend, whose document already reflects the edits made
+// before the failing op -- while afterChange() surfaces the error. (A bare
+// error object would blank the canvas and desync the two sides.)
+std::string geometry();
+const char* err_geometry(const std::string& msg) {
+    std::string g = geometry();
+    return dup("{\"ok\":false,\"error\":" + q(msg) + "," +
+               std::string(g.substr(1)));
 }
 
 syms::Kind kind_of(const std::string& t, bool& found) {
@@ -551,13 +593,18 @@ std::string geometry() {
 
 extern "C" {
 
-// Open (or clear) the document from .scx text and return the geometry.
+// Open (or clear) the document from .scx text and return the geometry. A
+// failed parse keeps the current document intact: the error rides back
+// inside the geometry response, so the front-end never blanks the sheet.
 const char* envlp_doc_open(const char* scx) {
-    g_doc = envlp::Document();
     if (scx && *scx) {
+        envlp::Document nd;
         std::string err;
-        if (!g_doc.deserialize(std::string(scx), err) && !err.empty())
-            return err_json(err);
+        if (!nd.deserialize(std::string(scx), err) && !err.empty())
+            return err_geometry(err);
+        g_doc = std::move(nd);
+    } else {
+        g_doc = envlp::Document();
     }
     return dup(geometry());
 }
@@ -1030,6 +1077,97 @@ const char* envlp_doc_set(const char* ops_json) {
                 }
             }
             g_doc.sync_label_anchors();
+        } else if (op == "move_vertex") {
+            // Drag a wire's *vertex* (Virtuoso corner grab): move one authored
+            // vertex by (dx, dy). `carry` lists the other wires' vertices
+            // ("w:v,w:v") and `labels` the label indices ("i,i") that shared
+            // the vertex when the drag began; they move by the same step, by
+            // identity, so a long drag never freezes on a coordinate that has
+            // already moved. A pin-bound vertex (a bound end or an interior
+            // pin point) does not move -- the pin stays where it is.
+            const int wi = int(getn(o, "wire", -1));
+            const int k = int(getn(o, "vertex", -1));
+            if (wi < 0 || wi >= int(g_doc.wires.size())) {
+                error = "no such wire";
+                continue;
+            }
+            envlp::Wire& w = g_doc.wires[wi];
+            if (k < 0 || k >= int(w.pts.size()) || w.pts.size() < 2) {
+                error = "no such vertex";
+                continue;
+            }
+            const size_t n = w.pts.size();
+            if (k == 0 && w.a.kind == envlp::WireEnd::Kind::Pin) continue;
+            if (k + 1 == n && w.b.kind == envlp::WireEnd::Kind::Pin) continue;
+            bool interior_pin = false;
+            for (const auto& pp : w.pin_points)
+                if (pp.waypoint == k - 1) { interior_pin = true; break; }
+            if (interior_pin) continue;
+            const double dx = getn(o, "dx", 0);
+            const double dy = getn(o, "dy", 0);
+            if (dx == 0.0 && dy == 0.0) continue;
+            // Keep the pts <-> waypoints invariant before the edit.
+            if (n != w.waypoints.size() + 2)
+                w.waypoints.assign(w.pts.begin() + 1, w.pts.end() - 1);
+            w.pts[k].first += dx;
+            w.pts[k].second += dy;
+            if (k > 0 && k + 1 < int(n) && k - 1 < int(w.waypoints.size())) {
+                w.waypoints[k - 1].first += dx;
+                w.waypoints[k - 1].second += dy;
+            }
+            // Carry: the other wires' vertices, by identity.
+            auto move_step = [&](envlp::Wire& ow, int v) {
+                if (v < 0 || v >= int(ow.pts.size())) return;
+                const size_t m = ow.pts.size();
+                if (v == 0 && ow.a.kind == envlp::WireEnd::Kind::Pin) return;
+                if (v + 1 == m && ow.b.kind == envlp::WireEnd::Kind::Pin)
+                    return;
+                bool oip = false;
+                for (const auto& pp : ow.pin_points)
+                    if (pp.waypoint == v - 1) { oip = true; break; }
+                if (oip) return;
+                ow.pts[v].first += dx;
+                ow.pts[v].second += dy;
+                if (v > 0 && v + 1 < int(m) && v - 1 < int(ow.waypoints.size())) {
+                    ow.waypoints[v - 1].first += dx;
+                    ow.waypoints[v - 1].second += dy;
+                }
+            };
+            const std::string carry = get(o, "carry");
+            size_t pos = 0;
+            while (pos < carry.size()) {
+                size_t comma = carry.find(',', pos);
+                std::string item = carry.substr(
+                    pos, comma == std::string::npos ? std::string::npos
+                                                    : comma - pos);
+                pos = comma == std::string::npos ? carry.size() : comma + 1;
+                size_t colon = item.find(':');
+                if (colon == std::string::npos) continue;
+                int j = std::atoi(item.substr(0, colon).c_str());
+                int v = std::atoi(item.substr(colon + 1).c_str());
+                if (j < 0 || j >= int(g_doc.wires.size())) continue;
+                move_step(g_doc.wires[j], v);
+            }
+            // Carry: the labels anchored on the vertex follow it.
+            const std::string litems = get(o, "labels");
+            pos = 0;
+            while (pos < litems.size()) {
+                size_t comma = litems.find(',', pos);
+                std::string item = litems.substr(
+                    pos, comma == std::string::npos ? std::string::npos
+                                                    : comma - pos);
+                pos = comma == std::string::npos ? litems.size() : comma + 1;
+                if (item.empty()) continue;
+                int li = std::atoi(item.c_str());
+                if (li < 0 || li >= int(g_doc.labels.size())) continue;
+                envlp::NetLabel& l = g_doc.labels[li];
+                l.anchor.first += dx;
+                l.anchor.second += dy;
+                l.pt.first += dx;
+                l.pt.second += dy;
+            }
+            g_doc.sync_label_anchors();
+            g_doc.dirty = true;
         } else if (op == "links") {
             // The two inductors a coupling marker ties together.
             const std::string ref = get(o, "ref");
@@ -1169,7 +1307,8 @@ const char* envlp_doc_set(const char* ops_json) {
                     return false;
                 };
                 if (pin_in(w.a) && pin_in(w.b))
-                    g_clip_wires.push_back({w.pts, w.a, w.b});
+                    g_clip_wires.push_back({w.pts, w.a, w.b, w.waypoints,
+                                            w.pin_points});
             }
         } else if (op == "paste") {
             // Paste the clipboard at the cursor: new references, the wires
@@ -1211,12 +1350,24 @@ const char* envlp_doc_set(const char* ops_json) {
                     p.first += dx;
                     p.second += dy;
                 }
+                // The authored bends travel with the route, so the next
+                // sync rebuilds the same shape instead of a fresh corner.
+                w.waypoints = cw.waypoints;
+                for (auto& p : w.waypoints) {
+                    p.first += dx;
+                    p.second += dy;
+                }
                 w.a = cw.a;
                 w.b = cw.b;
                 if (w.a.kind == envlp::WireEnd::Kind::Pin && remap.count(w.a.ref))
                     w.a.ref = remap[w.a.ref];
                 if (w.b.kind == envlp::WireEnd::Kind::Pin && remap.count(w.b.ref))
                     w.b.ref = remap[w.b.ref];
+                w.pin_points = cw.pin_points;
+                for (auto& pp : w.pin_points)
+                    if (pp.end.kind == envlp::WireEnd::Kind::Pin &&
+                        remap.count(pp.end.ref))
+                        pp.end.ref = remap[pp.end.ref];
                 g_doc.bind_wire_ends(w);
                 g_doc.wires.push_back(w);
             }
@@ -1268,11 +1419,22 @@ const char* envlp_doc_set(const char* ops_json) {
                 g_doc.labels.erase(g_doc.labels.begin() + li);
         } else if (op == "prune") {
             g_doc.prune_orphan_labels();
+        } else if (op == "clear") {
+            // Start from an empty sheet: the page boots with a demo circuit,
+            // and an agent building a schematic wants a known blank state.
+            g_doc = envlp::Document();
         } else if (op == "dirty") {
             g_doc.dirty = getb(o, "value", true);
         }
     }
-    if (!error.empty()) return err_json(error);
+    if (!error.empty()) return err_geometry(error);
+    if (ended) {
+        // Releasing a drag: re-derive every route from the bindings and the
+        // authored waypoints, so a vertex drag's stretched legs settle into
+        // clean orthogonal wiring (the desktop does this on mouse-up too).
+        g_doc.sync_wire_endpoints();
+        g_doc.sync_label_anchors();
+    }
     return dup(geometry());
 }
 

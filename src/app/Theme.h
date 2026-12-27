@@ -26,12 +26,14 @@ inline const wxColour svg_bg(0xff, 0xff, 0xff);
 inline const wxColour grid_dot(0xc4, 0xc7, 0xc9);
 
 // --- ink / accent ---------------------------------------------------------
-inline const wxColour ink(0x00, 0x00, 0x00);
-inline const wxColour accent(0x23, 0x83, 0xe2);
-inline const wxColour accent_soft(0x23, 0x83, 0xe2, 0x1a);   // ~10%
-inline const wxColour accent_sel(0x23, 0x83, 0xe2, 0x24);    // ~14%
-inline const wxColour accent_halo(0x23, 0x83, 0xe2, 0x6b);   // ~42%
-inline const wxColour accent_hover(0x23, 0x83, 0xe2, 0x38);  // ~22%
+// The ink and the accent are shared with the web front-end (web/style.css),
+// so the desktop and the browser version look like one product.
+inline const wxColour ink(0x10, 0x14, 0x1a);
+inline const wxColour accent(0x2f, 0x6f, 0xed);
+inline const wxColour accent_soft(0x2f, 0x6f, 0xed, 0x1a);   // ~10%
+inline const wxColour accent_sel(0x2f, 0x6f, 0xed, 0x24);    // ~14%
+inline const wxColour accent_halo(0x2f, 0x6f, 0xed, 0x6b);   // ~42%
+inline const wxColour accent_hover(0x2f, 0x6f, 0xed, 0x38);  // ~22%
 inline const wxColour marquee_crossing(0x3f, 0xa3, 0x4d);
 inline const wxColour marquee_crossing_soft(0x3f, 0xa3, 0x4d, 0x1a);
 inline const wxColour error_red(0xeb, 0x57, 0x57);
@@ -60,14 +62,18 @@ inline const wxColour ref_ink(0x00, 0x00, 0x00);   // reference designator
 inline const wxColour val_ink(0x78, 0x77, 0x74);   // value text (muted)
 
 // --- stroke weights (document units) --------------------------------------
-constexpr double kStrokeWire = 1.6;
-constexpr double kStrokeSymbol = 1.6;
-constexpr double kStrokeEmphasis = 2.4;
-constexpr double kStrokeGround = 2.907;
-constexpr double kStrokeSupply = 1.8;
+// A touch heavier than the original 1.6/2.4, closer to an LT datasheet
+// figure. Keep these in sync with the constants in SymbolDraw.cpp.
+constexpr double kStrokeWire = 1.8;
+constexpr double kStrokeSymbol = 1.8;
+constexpr double kStrokeEmphasis = 2.7;
+constexpr double kStrokeGround = 3.1;
+constexpr double kStrokeSupply = 2.0;
 
-// Junction / solder dot radius (document units).
-constexpr double kJunctionRadius = 3.78;
+// Junction / solder dot radius (document units) and ink. A real connection
+// reads as a solid black dot, the way it does on a printed schematic.
+constexpr double kJunctionRadius = 4.4;
+inline const wxColour junction_ink(0x00, 0x00, 0x00);
 
 // --- grids ----------------------------------------------------------------
 constexpr double kGrid = 10.0;      // document grid
@@ -77,6 +83,12 @@ constexpr double kSnapRadiusPx = 6.0;  // electrical capture, screen px
 // --- typography -----------------------------------------------------------
 constexpr int kRefFontPt = 9;
 constexpr int kValFontPt = 9;
+
+// --- flat controls (the web app's button metrics) -------------------------
+// Height, horizontal padding and corner radius of the flat buttons, in DIP.
+constexpr int kButtonH = 28;
+constexpr int kButtonPadX = 11;
+constexpr int kButtonRadius = 6;
 
 } // namespace theme
 } // namespace envlp

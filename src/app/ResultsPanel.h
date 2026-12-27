@@ -14,7 +14,6 @@ public:
 
     void set_text(const std::string& utf8);
     void set_latex(const std::string& latex); // stored for the copy button
-    void append(const std::string& utf8);
     void clear();
 
 private:

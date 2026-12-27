@@ -1,0 +1,289 @@
+# ENVLP — guide for AI agents
+
+ENVLP is a symbolic circuit analyzer: schematic in, closed-form transfer
+functions, noise, loop gain and transient responses out. The whole app runs
+client-side in the browser (the C++ core compiled to WebAssembly); nothing is
+uploaded anywhere. The page itself is the API: load it, then drive it through
+`window.envlp`. This file is the machine-readable entry point — document
+format, component catalog, editor operations, analysis options, result shape,
+and copy-pasteable recipes. The normative XML schema is `envlp.xsd` in the
+same directory; this guide explains intent and gives runnable examples.
+
+Detect readiness with:
+
+```js
+await until(() => window.Module && window.envlp);
+```
+
+The WebAssembly engine takes a moment to instantiate after load.
+
+## 1. The agent API: `window.envlp`
+
+| method | what it does |
+| --- | --- |
+| `envlp.version` | build string |
+| `envlp.open(xml)` | load a `.envlp`/`.scx` document (string); reframes the schematic; returns the document object |
+| `envlp.apply(ops)` | apply editor operations (one op or an array); returns geometry info |
+| `envlp.serialize()` | canonical XML text of the current document |
+| `envlp.save(name)` | trigger a browser download of the document |
+| `envlp.analyze(overrides)` | run an analysis (overrides = the keys in §3); returns the result object (§4). Does not change the visible controls |
+| `envlp.result()` | last analysis result |
+| `envlp.document()` | current document geometry |
+| `envlp.image(format)` | schematic capture as a data URL: `'png'` (default), `'jpg'`, `'svg'` |
+| `envlp.addLatex()` | typeset the last result's LaTeX as a note on the canvas (false if nothing analyzed yet) |
+| `await envlp.plotPng(opts)` | the plot pane as a PNG data URL (awaits the draw queue) |
+| `envlp.plotPython()` | standalone Python source reproducing the plot (sympy/numpy/plotly) |
+| `envlp.plotHtml()` | standalone HTML page reproducing the plot |
+| `envlp.savePlotPng(name)` / `envlp.savePlotPy(name)` | trigger the plot downloads |
+
+Chromium suppresses gesture-less automatic downloads after the first one per
+page load; the download buttons in the UI are the trusted-gesture path if you
+drive through a real browser session.
+
+## 2. Editor operations (`envlp.apply`)
+
+Every op is `{op: "...", ...fields}`. Geometry is in canvas units (y down).
+
+| op | key fields |
+| --- | --- |
+| `add` | `kind` (§5 token), `value`, `x`, `y`, `rot` (deg), `flip_h`, `flip_v`; `poly` (semicolon-separated coefficients, for `IS`/`SBLK`); note/shape fields `font_size`, `text_align`, `bold`, `italic`, `underline`, `stroke`, `fill`, `filled`, `w`, `h`, `opacity`, `arrow_start`, `arrow_end`, `layer`, `points` (`"x,y;x,y"`), `subtract` |
+| `remove` | `ref` |
+| `move` / `nudge` | `ref`, `x`/`dx`, `y`/`dy` |
+| `rotate` / `flip` | `ref`, `rot` or axis |
+| `mirror` | `ref` (unit/multiplier mirror bookkeeping) |
+| `value` | `ref`, `text`; optional `field`: `"value"` (default, the component value or source waveform), `"dc"`, `"ac"` (source levels) |
+| `param` | `ref`, `name`, `text` — a model parameter value (`gm`, `ro`, `Cgs`, `W`, `L`, `fcn`, `GBW`, `Rout`, ...) |
+| `param_on` / `param_show` | `ref`, `name`, `on` |
+| `rename` | `ref`, `name` |
+| `show_ref` / `show_value` / `ref_font` | `ref`, visibility / size |
+| `wire` | `x0`,`y0`,`x1`,`y1`; orthogonal route (`h_first` default true); pin ends via `start_pin:"true"`, `start_ref`, `start_index`, same for `end_*` (pin index = order in §5) |
+| `wire_extend` / `join` / `delete_wire` | continue / merge / remove wires being drawn |
+| `label` | `i` (wire index), `x`, `y`, `name` — puts (or renames) a net label on wire `i`, naming that net |
+| `move_label` / `rename_label` / `delete_label` / `label_font` | `i` plus position / `name` / size |
+| `move_wire` / `move_vertex` | `ref` (wire id), endpoint/vertex deltas |
+| `links` | coupling links (e.g. transformer / inductor coupling) |
+| `shape_geom` / `shape_order` / `copy` / `paste` | cosmetic shapes and clipboard |
+| `note` | presentation of a text note or port label |
+| `prune` / `dirty` | force a re-prune / mark the document changed |
+| `clear` | blank the sheet (the page boots with a demo circuit; start here when building from scratch) |
+| `label_offset` / `value_offset` | `ref`, `x`, `y` — nudge a net label / value string |
+| `begin` / `end` | group ops; `end` returns a summary |
+
+## 3. Analysis options (the `analyze` overrides)
+
+| key | meaning |
+| --- | --- |
+| `kind` | `TransferFunction` (default), `AC`, `DC`, `InputImpedance`, `OutputImpedance`, `ShortCircuitCurrent`, `Noise`, `LoopGain`, `PSRR`, `Differential`, `Transient` |
+| `input` | ref of the exciting source (`V1`, `I1`) |
+| `output` | `V(out)`, `V(a)-V(b)`, or `I(branch)` |
+| `port_p` / `port_n` | port nodes for `Differential` |
+| `probe` | ref of the reference element for `LoopGain` (the part whose gain is zeroed) |
+| `f0`, `f1` | sweep band in Hz (default 1 .. 1e9) |
+| `points` | samples per interval |
+| `sweep` | `decade` (default), `octave`, `linear` |
+| `f_tune` | tuning frequency for pole references |
+| `t_step`, `t_stop`, `t_start` | transient integration (s) |
+| `vdd`, `vthn`, `vthp`, `uncox`, `upcox` | technology |
+| `dc_mode` | 1 = gm/Id (default), 2 = square law |
+| `assume_saturation`, `include_clm` | DC model switches |
+| `use_lib`, `lib_text`, `nmos_model`, `pmos_model` | bundled SPICE model library (the page sends the fetched `.lib` text) |
+| `prune` | ignore negligible terms (default true) |
+| `approx_factor` | numeric root factoring when exact factoring fails (default true) |
+| `comp_ratio`, `pz_ratio` | low-entropy pruning thresholds |
+| `pole_ref` | `dominant` (default) or `ugbw` — what the pruning threshold is judged against |
+| `global_ref` | judge terms against a global reference |
+
+## 4. Result object
+
+`{ok, error?}` plus: `title`, `summary` (one line), `text` (low-entropy form),
+`latex`, `report` (full multi-line), `latex_report` (Math-tab LaTeX), `kind`,
+`values` (`[[name, formatted], ...]`), and `plot`:
+
+- frequency-domain cards: `{f, mag, phase}` — mag in dB, phase in degrees;
+- `Transient`: `{type: "time", t, y, label}`;
+- `Noise`: `{f, mag, phase}` with mag = 20·log10 of the density in V/√Hz
+  (A/√Hz for current excitation).
+
+Noise reports split the output density per source under named transfers
+(`|H1(s)|^2*(4*kT/R1) + ...`, transfers listed beneath), give the integrated
+rms, per-source contributions, and the input-referred density at the sweep
+start. Transient reports lead with a closed-form step equation when the
+circuit is 1st/2nd order (`1 - exp(-t/tau)`; underdamped pairs in the
+textbook `cos/sin` form with `tau` and `omega_d` in physical R/C form).
+
+## 5. Component catalog
+
+`kind` token | display name | pins (wire `*_index` is this order) | branches
+
+```
+R | Resistor            | a, b
+C | Capacitor             | a, b
+L | Inductor              | a, b
+V | Voltage source         | +, -
+I | Current source         | head, tail
+E | VCVS                   | out+, out-, ctrl+, ctrl-
+G | VCCS                   | out+, out-, ctrl+, ctrl-
+NMOS | N-MOSFET            | D, G, S
+PMOS | P-MOSFET            | D, G, S
+NPN | NPN BJT                | C, B, E
+PNP | PNP BJT                | C, B, E
+GND | Ground                 | GND
+VDD | Supply rail            | VDD
+D | Diode                  | A, K
+T | Transformer            | p+, p-, s+, s-          (two branches)
+K | Inductor coupling      | (none; use `links`)
+NULLOR | Nullor              | in+, in-, out+, out-
+OPAMP | Op-amp              | in+, in-, out
+OTA | OTA                    | in+, in-, out
+FDOTA | Fully differential OTA | in+, in-, out+, out-
+FDOPAMP | Fully differential op-amp | in+, in-, out+, out-
+AMP | Amplifier              | in, out
+GM | Gm                     | in, out
+IS | 1/s block              | in, out   (poly = coefficients)
+SBLK | s block              | in, out   (poly = coefficients)
+CCCS | CCCS                  | ctrl+, ctrl-, out+, out-
+CCVS | CCVS                  | ctrl+, ctrl-, out+, out-  (two branches: input short + output)
+BSUM | Summing junction       | A, B, Y
+BMUL | Multiplier             | A, B, Y
+ATEXT | Text note              | (none)
+```
+
+Cosmetic notation kinds (`ANNOT_*`: plus/minus/arrow/and/or/not/nand/nor/xor/
+xnor/adc/dac/switch/spdt/tgate/comparator/sum/mul/circle/rect/triangle/
+diamond/pin/text/dot) take no part in the netlist.
+
+**Values.** SI-suffixed numbers: `16k`, `2.2e-9`, `100n`, `4.7M`, `1e6`.
+Dependent-source gains print under names: a VCVS gain becomes `A_E1` (unity
+collapses to `1`), an op-amp gain `A_U1`, a Gm cell `gm_<ref>`, a MOSFET
+transconductance `gm_M1`.
+
+**Model parameters** (via the `param` op or the `<param>` children): MOSFETs
+`W`, `L`, `gm`, `ro`, `Cgs`, `Cgd`, `Cds`, `fcn` (1/f corner); amplifiers
+`A`/gain in `value`, `GBW`, `Rout`, `Cin`, `Cout`, `Rin`, `en` (input voltage
+noise density), `en` + `fcn` for flicker.
+
+**Sources.** A `V`/`I` component carries its DC level and AC magnitude in the
+XML `<source dc="..." ac="..."/>` child; the transient waveform lives in the
+component `value` attribute:
+
+```
+STEP(v0 v1 [td])              default 0 -> 1 at t=0
+PULSE(v1 v2 [td tr tf pw per])  per defaults to t_stop
+SINE(offset amp freq [delay] [damping])   damping = e^{-theta*t} envelope
+PWL(t0 v0 t1 v1 t2 v2 ...)    piecewise linear
+DC(v)                         constant
+AC                            AC-only (zero in transient)
+```
+
+## 6. Document skeleton (XML v2)
+
+```xml
+<envlp version="2">
+  <netlist>
+    <tech dc-mode="1" vdd="5" vthn="0.6" vthp="0.6" ... />
+    <request input="V1" output="V(out)" f-start="1" f-stop="1e9" ... />
+    <components>
+      <component id="R1" kind="R" value="16k">
+        <pin name="a" net="in"/>
+        <pin name="b" net="n1"/>
+      </component>
+      <component id="V1" kind="V" value="STEP(0 1 0)">
+        <pin name="+" net="in"/>
+        <pin name="-" net="0"/>
+        <source dc="0" ac="1"/>
+      </component>
+    </components>
+    <analyses>
+      <analysis kind="TransferFunction" input="V1" output="V(out)" .../>
+    </analyses>
+  </netlist>
+  <schematic>
+    <placements><placement ref="R1" x="200" y="140" rot="0" .../></placements>
+    <wires><wire id="w1" net="in"><start ref="V1" pin="+"/><end ref="R1" pin="a"/></wire></wires>
+    <labels><label net="in" text="in" x="145" y="140" .../></labels>
+  </schematic>
+</envlp>
+```
+
+`envlp.xsd` is normative; `envlp.serialize()` round-trips any document.
+Examples live in `examples/*.envlp` and `examples/*.scx`.
+
+## 7. Recipes
+
+**Open an example, analyze, typeset:**
+
+```js
+const xml = await (await fetch('examples/sallen_key.envlp')).text();
+envlp.open(xml);
+const res = envlp.analyze({ kind: 'TransferFunction', input: 'V1',
+                            output: 'V(out)', f0: 1, f1: 1e6, points: 10 });
+envlp.addLatex();          // wait ~1 s for MathJax before capturing
+const png = envlp.image('png');
+```
+
+**Build a circuit from scratch and analyze it.** The netlist XML is the
+deterministic route (nets are explicit; no schematic geometry needed):
+
+```js
+envlp.open(`<?xml version="1.0"?>
+<envlp version="2"><netlist>
+  <components>
+    <component id="V1" kind="V" value="STEP(0 1 0)">
+      <pin name="+" net="in"/><pin name="-" net="0"/>
+      <source dc="0" ac="1"/>
+    </component>
+    <component id="R1" kind="R" value="1k">
+      <pin name="a" net="in"/><pin name="b" net="out"/>
+    </component>
+    <component id="C1" kind="C" value="1u">
+      <pin name="a" net="out"/><pin name="b" net="0"/>
+    </component>
+    <component id="GND1" kind="GND" value="">
+      <pin name="GND" net="0"/>
+    </component>
+  </components>
+</netlist></envlp>`);
+const res = envlp.analyze({ kind: 'Transient', output: 'V(out)',
+                            t_step: 1e-6, t_stop: 5e-3 });
+// res.report leads with:  V(out)(t) = (1 - exp(-t/(C1*R1)))
+```
+
+For editing a schematic that is already open, the `apply` ops (§2) are the
+vocabulary; a `wire` op binds its ends by ref+pin index and the coordinates
+only shape the visual route. `{op:'clear'}` blanks the sheet first when you
+are replacing whatever is open (the page boots with a demo circuit).
+
+**Step transient, closed form and waveform:**
+
+```js
+const tr = envlp.analyze({ kind: 'Transient', output: 'V(out)',
+                           t_step: 1e-6, t_stop: 5e-3 });
+tr.report;        // equation + numeric waveform summary
+tr.plot.t;        // time vector ; tr.plot.y the waveform
+```
+
+**Exports:**
+
+```js
+envlp.image('png');            // schematic capture (grid hidden, framed)
+await envlp.plotPng();         // plot as PNG data URL
+envlp.plotPython();            // runnable Python (sympy/numpy/plotly)
+envlp.save('circuit.envlp');   // document download
+```
+
+**Headless:** there is no REST server — the page is the API, so drive it with
+a browser driver (Playwright/Puppeteer `page.evaluate`, or the in-app browser
+`envlp.*` calls above). A plain `fetch` of the page gets you the HTML only.
+
+## 8. Conventions and guarantees
+
+- Units are SI (ohms, farads, henries, volts, amps); suffixes per §5.
+- Symbolic output is low-entropy by design: factored forms, physical time
+  constants (`R1*C1`, not expanded polynomials), six significant figures on
+  numeric coefficients, named transfers instead of bare literals.
+- The numeric transient is backward Euler; closed-form equations accompany
+  1st/2nd-order responses. Dependent sources (VCVS/CCVS/amps/controlled
+  sources) are stamped in both the numeric and symbolic engines.
+- `prune`/`approx_factor` default on: negligible terms are dropped and
+  non-exactly-factorable polynomials are factored numerically onto physical
+  time constants. Turn them off for the raw exact form.

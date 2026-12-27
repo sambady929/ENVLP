@@ -45,21 +45,32 @@ AnalysisResult analyze(const Circuit& c, const AnalysisRequest& req) {
     if (req.output.size() > 3 && req.output.front() == 'V' &&
         req.output.back() == ')')
         octc_used.insert(req.output.substr(2, req.output.size() - 3));
-    r.octc = open_circuit_time_constants(c, req.input_ref, r.params, octc_used);
+    r.octc = open_circuit_time_constants(c, r.params, octc_used);
     r.opts.octc = r.octc;
     r.pruned = prune_low_entropy(r.num_raw, r.den_raw, r.params, r.opts);
     r.report = format_report(r);
     return r;
 }
 
+namespace {
+// The normalized H(s), computed once per result (see AnalysisResult::h_norm).
+const GiNaC::ex& normalized_H(const AnalysisResult& r) {
+    if (!r.h_norm_valid) {
+        GiNaC::ex H = r.num_raw / r.den_raw;
+        if (!GiNaC::is_a<GiNaC::numeric>(H)) H = H.normal();
+        r.h_norm = H;
+        r.h_norm_valid = true;
+    }
+    return r.h_norm;
+}
+} // namespace
+
 double mag_db_at(const AnalysisResult& r, double omega) {
-    ex h = (r.num_raw / r.den_raw).normal();
-    return eval_mag_db(h, r.params, omega);
+    return eval_mag_db(normalized_H(r), r.params, omega);
 }
 
 double phase_deg_at(const AnalysisResult& r, double omega) {
-    ex h = (r.num_raw / r.den_raw).normal();
-    return eval_phase_deg(h, r.params, omega);
+    return eval_phase_deg(normalized_H(r), r.params, omega);
 }
 
 std::vector<double> sweep_hz(double f0, double f1, int npoints) {

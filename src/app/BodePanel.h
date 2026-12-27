@@ -25,7 +25,7 @@ public:
     void set_mode(PlotMode m);
     PlotMode mode() const { return mode_; }
 
-    // Auto vs manual axis range. Manual lets the toolbar spin controls
+    // Auto vs manual axis range. Manual lets the toolbar's text fields
     // override; Auto scales to the data each refresh.
     void set_auto_range(bool a) { auto_range_ = a; refresh_any(); }
     void set_x_range(double lo, double hi);
@@ -46,12 +46,14 @@ public:
     bool show_minor_grid() const { return show_minor_grid_; }
 
     // Title shown above the plot (card name, e.g. "Transfer function (H(s))").
-    void set_title(const std::string& t) { title_ = t; refresh_any(); }
+    void set_title(const std::string& t) {
+        if (t != title_) needs_render_ = true;
+        title_ = t;
+        refresh_any();
+    }
     const std::string& title() const { return title_; }
 
     bool save_csv(const std::string& path) const;
-    bool save_svg(const std::string& path) const;
-    bool save_png(const std::string& path) const;
     // Plotly renders in a wxWebView; these export the same figure.
     bool save_html(const std::string& path) const;
     bool save_python(const std::string& path) const;
@@ -77,6 +79,7 @@ private:
         std::string layout_js;  // "var layout = { ... };"
         std::string py;         // a complete plotly.py script
         std::string title;
+        bool has_data = false;  // false => show a message, never call Plotly
     };
     PlotSpec plot_spec() const;
     void render_plot();      // push the spec into the web view
@@ -85,11 +88,11 @@ private:
     std::string axis_relayout_js() const;
     void refresh_any();      // web view when live, else a repaint
     bool pending_ = false;   // a render is already queued
-    // What the live page currently shows, so a pure axis/grid tweak can be
-    // applied with Plotly.relayout instead of reloading the page.
-    const void* last_res_ = nullptr;
-    PlotMode last_mode_ = PlotMode::Bode;
-    std::string last_title_;
+    // A result/mode/title change needs a fresh page. This is a flag rather
+    // than a pointer comparison: the allocator can reuse the address of the
+    // previous result, which made a valid analysis after an invalid one look
+    // unchanged and skip the render.
+    bool needs_render_ = true;
 
     const syms::AnalysisResult* res_ = nullptr;
     PlotMode mode_ = PlotMode::Bode;
@@ -132,7 +135,6 @@ private:
     wxCheckBox* minor_grid_ = nullptr;
 
     void apply_axis();
-    void sync_axis_controls();
 };
 
 } // namespace envlp

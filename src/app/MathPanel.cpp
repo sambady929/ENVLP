@@ -1,4 +1,5 @@
 #include "MathPanel.h"
+#include "Assets.h"
 
 #include "LatexRender.h"
 
@@ -15,10 +16,10 @@
 namespace envlp {
 
 namespace {
-// Two distinct empty pages so we can tell them apart in debug logs: one is
-// the placeholder we show before any analysis has run; the other is what we
-// use after a `clear()`. Both contain the same inline stylesheet the engine's
-// LaTeX page uses, so the first SetPage and subsequent ones share fonts.
+// The empty-state page: the placeholder shown before any analysis has run,
+// and also what `clear()` returns to. It carries the same inline stylesheet
+// the engine's LaTeX page uses, so the first SetPage and subsequent ones
+// share fonts.
 const char* kEmptyPage =
     "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>"
     "body{margin:0;padding:16px;font-family:'Segoe UI',sans-serif;"
@@ -48,14 +49,29 @@ MathPanel::MathPanel(wxWindow* parent) : wxPanel(parent) {
     // left on screen. So ask for Edge explicitly, and take the MathJax path
     // only when that view was actually created (and the bundle is installed).
     bool on_edge = false;
+#if defined(__WXMSW__)
     if (wxWebView::IsBackendAvailable(wxWebViewBackendEdge)) {
         view_ = wxWebView::New(this, wxID_ANY, wxWebViewDefaultURLStr,
                                wxDefaultPosition, wxDefaultSize,
                                wxWebViewBackendEdge);
         on_edge = view_ != nullptr;
     }
-    if (!view_) view_ = wxWebView::New(this, wxID_ANY);
+#endif
+    if (!view_) {
+        view_ = wxWebView::New(this, wxID_ANY);
+#if defined(__WXMSW__)
+        // The default backend on Windows is the legacy IE engine, which cannot
+        // run MathJax, so a non-Edge view is not usable here.
+        on_edge = false;
+#endif
+    }
+    // Everywhere else the default backend (WebKit2GTK, WKWebView) is a modern
+    // engine, so MathJax works with it.
+#if defined(__WXMSW__)
     typeset_ = on_edge && !mathjax_file().empty();
+#else
+    typeset_ = !mathjax_file().empty();
+#endif
     if (view_) {
         // Loading is async: the load completes after the event loop spins.
         view_->SetPage(kEmptyPage, "");
@@ -64,11 +80,8 @@ MathPanel::MathPanel(wxWindow* parent) : wxPanel(parent) {
         // if we re-render here, every render() calls SetPage, which fires
         // LOADED again -- an infinite stack-unwinding that crashes the
         // process with 0xC00000FD (stack overflow, faulting in ieframe.dll).
-        // We only use LOADED to flip a one-shot "page is loaded" flag, which
-        // the next render() checks so the placeholder is visible before the
-        // first analysis even if the first SetPage was queued behind others.
-        view_->Bind(wxEVT_WEBVIEW_LOADED,
-                     [this](wxWebViewEvent&) { ready_ = true; });
+        // LOADED is therefore not bound at all: the frame drives every
+        // render through set_latex()/set_report()/refresh().
         sizer->Add(view_, 1, wxEXPAND);
     } else {
         sizer->Add(new wxStaticText(this, wxID_ANY,
@@ -76,6 +89,12 @@ MathPanel::MathPanel(wxWindow* parent) : wxPanel(parent) {
                    1, wxALL, 8);
     }
     SetSizer(sizer);
+}
+
+MathPanel::~MathPanel() {
+    // Stop any in-flight navigation before the view is destroyed: tearing a
+    // WebView2 down mid-navigation can take the process down.
+    if (view_) view_->Stop();
 }
 
 void MathPanel::set_latex(const std::string& latex) {
@@ -170,16 +189,7 @@ wxString mathjax_file() {
     static bool done = false;
     if (done) return cached;
     done = true;
-    wxFileName exe(wxStandardPaths::Get().GetExecutablePath());
-    wxFileName staged(exe.GetPathWithSep() + "mathjax", "tex-svg.js");
-    if (staged.FileExists()) {
-        cached = staged.GetFullPath();
-        return cached;
-    }
-    wxFileName dev(wxGetCwd(), "tex-svg.js");
-    dev.AppendDir("resources");
-    dev.AppendDir("mathjax");
-    if (dev.FileExists()) cached = dev.GetFullPath();
+    cached = assets::find("mathjax", "tex-svg.js");
     return cached;
 }
 
@@ -203,8 +213,11 @@ bool stage_page(const wxString& js, const std::string& page, wxString& out_url) 
     }
     // A fresh file name every render: WebView2 serves a file:// URL from its
     // cache, so re-writing the same page.html and reloading it can show the
-    // previous analysis (or nothing) after the content changes.
+    // previous analysis (or nothing) after the content changes. The previous
+    // temp page is deleted when the new one is written, so the directory does
+    // not grow without bound across renders.
     static int page_seq = 0;
+    static std::string last_page;
     char name[48];
     std::snprintf(name, sizeof(name), "page_%d.html", ++page_seq);
     wxFileName pg(dir.GetFullPath(), name);
@@ -214,6 +227,10 @@ bool stage_page(const wxString& js, const std::string& page, wxString& out_url) 
         f << page;
         if (!f) return false;
     }
+    if (!last_page.empty() && last_page != pg.GetFullPath().ToStdString()) {
+        wxRemoveFile(wxString(last_page));
+    }
+    last_page = pg.GetFullPath().ToStdString();
     wxString url = pg.GetFullPath();
     url.Replace("\\", "/");
     out_url = "file:///" + url;

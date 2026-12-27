@@ -60,6 +60,19 @@ python -m http.server 8000 --directory web
 # then open http://localhost:8000/
 ```
 
+## AI access (llms.txt)
+
+`web/llms.txt` is a machine-readable guide for AI agents: the `.envlp`
+document format (pointing at the normative `envlp.xsd`), the component
+catalog with pin orders, source waveform syntax, the analysis option keys,
+the result-object shape, the `window.envlp` scripting API and the editor op
+vocabulary, plus copy-pasteable recipes. It follows the llms.txt convention,
+so it is fetchable at `/llms.txt` on any deployment (GitHub Pages included)
+without being linked from the UI — the page stays uncluttered for humans
+while agents get a predictable entry point. Keep it in sync when the format
+or the agent API changes; the kind/pin table can be regenerated from the
+engine with `tests/probe_kinds.cpp`.
+
 ## Put it on GitHub Pages
 
 The browser build is a **static site** — `index.html`, `app.js`, `editor.js`,
@@ -218,7 +231,8 @@ bignum when one is needed.
 
 **Fix.** When `cl_value_len < 32`, the `int` and `unsigned int` constructors and
 assignment operators delegate to the `long` / `unsigned long` ones. The patch
-lives in `build_web.sh` (search for `CLNFIX`).
+lives in `tools/cln-int-ctor-patch.awk` and is applied by `tools/build_deps.sh`
+(search for `CLNFIX`).
 
 **Ruled out on the way**, with evidence: GMP (verified exact here -- multiply,
 wide shifts and a 100-digit decimal, with `GMP_LIMB_BITS` 32 and no nails); the

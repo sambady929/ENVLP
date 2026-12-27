@@ -25,6 +25,10 @@ public:
     void refresh(Document* doc, const std::string& selection);
 
     std::function<void()> on_edited; // any field changed
+    // Called before a mutation so the document can snapshot itself: the panel
+    // honors the same undo contract as the canvas (push_undo *before* the
+    // edit), one snapshot per field-edit session rather than per keystroke.
+    std::function<void()> on_push_undo;
     std::function<void(const std::string&)> on_selection_changed;
     // Set/clear the net name of a wire (creates/removes a label) and set a
     // label's font size; both route through the canvas so undo is consistent.
@@ -42,8 +46,12 @@ private:
     void add_header(const wxString& text);
     wxTextCtrl* add_text(const wxString& label, const wxString& value,
                          std::function<void(const wxString&)> on_change);
-    wxSpinCtrl* add_spin(const wxString& label, int value, int min, int max,
-                         std::function<void(int)> on_change);
+    // Undo-session bookkeeping: start_edit_undo snapshots the document on the
+    // first change of a field-edit session; bind_edit_session resets that on
+    // focus so the next field gets its own step.
+    void start_edit_undo();
+    void bind_edit_session(wxWindow* w);
+    bool field_undo_pushed_ = false;
     void add_param_row(syms::Component* comp, const std::string& name,
                        const std::string& unit, bool parasitic,
                        const std::string& default_text);
@@ -66,7 +74,6 @@ private:
     void add_waveform_editor(syms::Component* comp);
     bool rename_component(const std::string& old_ref, const wxString& new_ref);
 
-    void on_analysis_changed(wxCommandEvent& e);
     wxDECLARE_EVENT_TABLE();
 };
 

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ENVLP
+GenericName=Symbolic Circuit Analyser
+Comment=Symbolic analysis of analog schematics
+Exec=ENVLP %f
+Icon=ENVLP
+Terminal=false
+Categories=Engineering;Science;Education;
+MimeType=application/x-envlp-schematic;
+Keywords=analog;schematic;SPICE;symbolic;

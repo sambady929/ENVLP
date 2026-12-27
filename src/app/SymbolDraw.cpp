@@ -262,9 +262,8 @@ void draw_gnd(Ctx& t) {
 
 // --- controlled sources ----------------------------------------------------
 //
-// A plain box with the polarity marks at the pin rows. No letter inside: in
-// SPICE a VCCS is also called a "G source", and the label only reads as a
-// keyboard shortcut.
+// A plain box with the polarity marks at the pin rows and the source's name
+// inside (VCVS/VCCS/CCCS/CCVS) so the four are told apart at a glance.
 void draw_vcvs(Ctx& t, Kind k) {
     t.w(kWire);
     t.line(40, -10, 26, -10);

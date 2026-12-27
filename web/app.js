@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '178';
+const BUILD = '180';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -119,15 +119,12 @@ window.applyDocumentTech = (t) => {
 
 
 let last = null;   // the last analysis result
-let hasRun = false;
-let autoRunTimer = null;
 
 function scheduleAnalysisRefresh() {
   // Editing the schematic only changes the document. DC/transient (and every
   // other analysis) waits for an explicit "Run analysis"; silently re-solving
   // while a value or waveform field is being edited is surprising and can
-  // trigger a long transient on every keystroke/blur.
-  autoRunTimer = null;
+  // trigger a long transient on every keystroke/blur. Intentionally empty.
 }
 window.scheduleAnalysisRefresh = scheduleAnalysisRefresh;
 
@@ -152,7 +149,6 @@ function run() {
         return;
       }
       last = res;
-      hasRun = true;
       render(res);
       setStatus('');
     } catch (e) {
@@ -213,7 +209,11 @@ function currentSeries() {
     return { time: true, t: p.t || [], y: p.y || [], label: p.label || '' };
   }
   const f = p.f || [], mag = p.mag || [], ph = p.phase || [];
-  const n = Math.min(f.length, mag.length, ph.length);
+  // A noise result carries magnitude only (no phase track): clamp on the
+  // arrays that exist, or the empty phase would zero the whole series and
+  // the pane would claim "no waveform to plot".
+  const n = ph.length ? Math.min(f.length, mag.length, ph.length)
+                      : Math.min(f.length, mag.length);
   return { f: f.slice(0, n), mag: mag.slice(0, n), ph: ph.slice(0, n) };
 }
 
@@ -475,6 +475,10 @@ function blobFromDataURL(url) {
   return new Blob([bytes], { type: mime });
 }
 
+// The object URL of the most recent export, revoked when the next one is
+// created so repeated exports do not leak blobs.
+let lastExportUrl = null;
+
 async function saveBlob(name, blob, mime, ext) {
   // A Blob URL + anchor download is the one path that works consistently in
   // Chrome, Firefox, Edge and Safari. The File System Access picker rejects
@@ -482,7 +486,14 @@ async function saveBlob(name, blob, mime, ext) {
   // all, so use the normal browser download/save flow here.
   void mime;
   void ext;
+  // Revoke the previous export's URL: the preview that pointed at it is
+  // replaced by this export, and leaking the URL keeps the full-size blob
+  // (and its encoded image) alive for the whole session.
+  if (lastExportUrl) {
+    try { URL.revokeObjectURL(lastExportUrl); } catch (e) { /* already gone */ }
+  }
   const objectUrl = URL.createObjectURL(blob);
+  lastExportUrl = objectUrl;
   const a = document.createElement('a');
   a.href = objectUrl;
   a.download = name;
@@ -497,7 +508,9 @@ function downloadDataURL(name, url) {
   // Convert to a Blob URL instead of handing a data: URL to the download
   // attribute -- some browsers open or silently ignore that form.
   const comma = url.indexOf(',');
-  const mime = comma > 5 ? url.slice(5, comma) : 'application/octet-stream';
+  // Strip the ";base64" marker: the MIME type alone is the valid part.
+  const mime = comma > 5 ? url.slice(5, comma).split(';')[0]
+                         : 'application/octet-stream';
   const binary = atob(url.slice(comma + 1));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
@@ -535,8 +548,11 @@ function captureSchematicFrame() {
     for (const p of w.pts || []) include(p[0], p[1]);
   for (const l of ED.doc.labels || []) {
     if (!Number.isFinite(l.x) || !Number.isFinite(l.y)) continue;
-    include(l.x - 30, l.y - 12);
-    include(l.x + 30, l.y + 12);
+    // The text is centred on (x, y): give the inclusion box the name's real
+    // width so a long net name is not sheared out of the export.
+    const lw = Math.max(30, 6 * String(l.name || '').length);
+    include(l.x - lw, l.y - 13);
+    include(l.x + lw, l.y + 13);
   }
   if (!isFinite(x0)) return null;
 
@@ -552,12 +568,14 @@ function captureSchematicFrame() {
 
   // Render into an offscreen target whose dimensions follow the circuit's own
   // aspect ratio. This avoids the wide/high letterbox margins of the visible
-  // canvas and gives small schematics a useful pixel size.
+  // canvas and gives small schematics a useful pixel size. The long side is
+  // capped at 2000 px: enough for a crisp export (the SVG wraps this same
+  // raster) without multi-megabyte canvases.
   const worldW = Math.max(1, x1 - x0);
   const worldH = Math.max(1, y1 - y0);
   const worldPad = 28;
   const scale = Math.max(0.5, Math.min(8,
-    Math.max(700, Math.min(1400,
+    Math.max(700, Math.min(2000,
       Math.max(worldW, worldH) * 4)) /
       Math.max(worldW + 2 * worldPad, worldH + 2 * worldPad)));
   const target = document.createElement('canvas');
@@ -649,23 +667,66 @@ async function exportSchematic(format) {
   return { name: 'schematic.svg', url, preview: shot.png };
 }
 
+// The area the sheet actually occupies: component boxes, every wire vertex
+// and every label (text and anchor). Annotations need the full extent, not
+// just the component boxes -- a feedback rail or an "out" label reaches far
+// outside the boxes, and an annotation measured against the boxes alone
+// lands on top of the wiring.
+//
+// `noteBoxes` decides what an ATEXT note contributes: its (generous,
+// estimated) bounding box when framing, so the whole typeset expression
+// stays in view, or its exact anchor point when placing a new note, so the
+// placement stays tight and a second add stacks below the first.
+function contentBounds(noteBoxes) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const acc = (x, y) => {
+    if (!isFinite(x) || !isFinite(y)) return;
+    if (x < x0) x0 = x;
+    if (y < y0) y0 = y;
+    if (x > x1) x1 = x;
+    if (y > y1) y1 = y;
+  };
+  for (const c of ED.doc.components || []) {
+    if (c.kind === 'ATEXT') {
+      if (noteBoxes && c.bbox) {
+        acc(c.bbox[0], c.bbox[1]);
+        acc(c.bbox[2], c.bbox[3]);
+      } else {
+        acc(c.x, c.y);
+      }
+      continue;
+    }
+    if (c.bbox) {
+      acc(c.bbox[0], c.bbox[1]);
+      acc(c.bbox[2], c.bbox[3]);
+    }
+  }
+  for (const w of ED.doc.wires || [])
+    for (const p of w.pts || []) acc(p[0], p[1]);
+  for (const l of ED.doc.labels || []) {
+    acc(l.x, l.y);
+    acc(l.ax, l.ay);
+  }
+  return isFinite(x0) ? { x0: x0, y0: y0, x1: x1, y1: y1 } : null;
+}
+
 function addLatexToCanvas() {
   const tex = last && last.latex ? last.latex.trim() : '';
   if (!tex) {
     setStatus('run an analysis first', true);
     return;
   }
-  const comps = (ED.doc.components || []).filter((c) => !c.note);
-  if (!comps.length) return;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const c of comps) {
-    if (!c.bbox) continue;
-    x0 = Math.min(x0, c.bbox[0]); y0 = Math.min(y0, c.bbox[1]);
-    x1 = Math.max(x1, c.bbox[2]); y1 = Math.max(y1, c.bbox[3]);
-  }
-  if (!isFinite(x0)) return;
-  const x = Math.ceil((x1 + 70) / 5) * 5;
-  const y = Math.round(((y0 + y1) / 2) / 5) * 5;
+  // Notes contribute their anchor (not their estimated box) here, so the
+  // bounds stay tight around the drawn sheet and stacked notes land in
+  // sequence.
+  const b = contentBounds(false);
+  if (!b) return;
+  // Below the drawing, aligned with its left edge -- the way an application
+  // note prints the transfer function under the figure. The bounds cover
+  // everything the sheet draws (wires and labels included), so the note is
+  // never blocked by the schematic.
+  const x = Math.round(b.x0 / 5) * 5;
+  const y = Math.round((b.y1 + 45) / 5) * 5;
   docSet([{
     op: 'add', kind: 'ATEXT', x: x, y: y,
     value: '$' + tex + '$', font_size: 16, text_align: 'lc',
@@ -951,8 +1012,13 @@ function pythonSource() {
 function htmlSource() {
   const s = currentSeries();
   const fig = s && s.time ? figureForTime(s) : figureFor($('plot-mode').value, s);
+  // The title carries net names / schematic text; escape it so a stray
+  // "</title><script>" in an opened schematic cannot break -- or inject
+  // script into -- the exported standalone page.
+  const title = String(last ? last.title : 'ENVLP')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' +
-    (last ? last.title : 'ENVLP') + '</title>' +
+    title + '</title>' +
     '<script src="https://cdn.plot.ly/plotly-basic-2.35.2.min.js"><\/script>' +
     '<style>html,body{margin:0;height:100%}#plot{width:100%;height:100vh}</style>' +
     '</head><body><div id="plot"></div><script>' +
@@ -967,6 +1033,13 @@ function bindPanel() {
   applyKind();
   $('plot-mode').addEventListener('change', drawPlot);
   $('save-html').addEventListener('click', () => download('plot.html', htmlSource(), 'text/html'));
+  $('save-png').addEventListener('click', async () => {
+    // The plot as a PNG: render the current graph and hand it to the normal
+    // browser download. A real click here (unlike a scripted download) is a
+    // user gesture, so browsers that gate automatic downloads allow it.
+    const name = await window.envlp.savePlotPng('bode.png');
+    setStatus(name ? 'saved ' + name : 'run an analysis first', !name);
+  });
   $('save-py').addEventListener('click', () => download('plot.py', pythonSource(), 'text/x-python'));
 
   document.querySelectorAll('.results .tabs button').forEach((b) => {
@@ -1014,7 +1087,20 @@ function bindPanel() {
   $('btn-save').addEventListener('click', () => {
     download('schematic.envlp', docSerialize(), 'application/xml');
   });
-  $('btn-help').addEventListener('click', showHelp);
+  // Help dialog tabs: one section visible at a time, first tab on open.
+  const helpTabs = $('help-tabs');
+  helpTabs.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-tab]');
+    if (!btn) return;
+    for (const b of helpTabs.querySelectorAll('button'))
+      b.classList.toggle('on', b === btn);
+    for (const sec of document.querySelectorAll('.htab'))
+      sec.hidden = sec.dataset.tab !== btn.dataset.tab;
+  });
+  $('btn-help').addEventListener('click', () => {
+    helpTabs.querySelector('button[data-tab="getstarted"]').click();
+    showHelp();
+  });
   $('help-close').addEventListener('click', () => $('help').close());
   $('components-close').addEventListener('click', () => $('components').close());
   $('copy-text').addEventListener('click', () => {
@@ -1058,7 +1144,6 @@ function bindPanel() {
   });
   $('clear-results').addEventListener('click', () => {
     last = null;
-    hasRun = false;
     $('report').textContent = '';
     $('math').innerHTML = '';
     $('plot').innerHTML = '';
@@ -1376,9 +1461,9 @@ function openExamplesDialog() {
   fetch('examples/index.json')
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing index'))))
     .catch(() => provided)
-    .then(() => {
+    .then((files) => {
       host.innerHTML = '';
-      for (const file of provided) {
+      for (const file of files) {
         const b = document.createElement('button');
         b.className = 'citem';
         b.textContent = file.replace(/\.(envlp|scx)$/i, '')
@@ -1394,19 +1479,17 @@ function openExamplesDialog() {
 }
 
 function frameAll() {
-  const cs = (ED.doc.components || []);
-  if (!cs.length) return;
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (const c of cs) {
-    x0 = Math.min(x0, c.bbox[0]); y0 = Math.min(y0, c.bbox[1]);
-    x1 = Math.max(x1, c.bbox[2]); y1 = Math.max(y1, c.bbox[3]);
-  }
+  // Frame everything the sheet draws -- components, wires, labels and any
+  // annotation -- not just the component boxes, or a feedback rail or a
+  // long equation can hang outside the view.
+  const b = contentBounds(true);
+  if (!b) return;
   const r = canvas().parentElement.getBoundingClientRect();
   const pad = 60;
-  ED.zoom = Math.max(0.3, Math.min(2, Math.min((r.width - 2 * pad) / (x1 - x0 + 1),
-                                               (r.height - 2 * pad) / (y1 - y0 + 1))));
-  ED.pan.x = (r.width - (x0 + x1) * ED.zoom) / 2;
-  ED.pan.y = (r.height - (y0 + y1) * ED.zoom) / 2;
+  ED.zoom = Math.max(0.3, Math.min(2, Math.min((r.width - 2 * pad) / (b.x1 - b.x0 + 1),
+                                               (r.height - 2 * pad) / (b.y1 - b.y0 + 1))));
+  ED.pan.x = (r.width - (b.x0 + b.x1) * ED.zoom) / 2;
+  ED.pan.y = (r.height - (b.y0 + b.y1) * ED.zoom) / 2;
   draw();
 }
 
@@ -1449,7 +1532,6 @@ window.envlp = {
                                     JSON.stringify(opt)));
     if (res.ok) {
       last = res;
-      hasRun = true;
       render(res);
     }
     return res;
@@ -1472,5 +1554,49 @@ window.envlp = {
         '" href="' + shot.png + '"/></svg>\n';
     }
     return shot.png;
+  },
+
+  // Put the latest analysis's LaTeX on the schematic canvas (the "Add
+  // LaTeX" button): a text note carrying the expression, typeset by MathJax
+  // straight onto the canvas. Returns false when no analysis has run yet.
+  // The typeset image loads a moment later and repaints by itself, so wait
+  // a beat before capturing the schematic afterwards.
+  addLatex() {
+    if (!last || !last.latex || !last.latex.trim()) return false;
+    addLatexToCanvas();
+    return true;
+  },
+
+  // --- the plot (Bode) exports ---------------------------------------------
+  // Render the current plot and hand back a PNG data URL. The draw queue is
+  // awaited so the graph is up to date even when the pane was never painted
+  // since the last analysis.
+  async plotPng(opts = {}) {
+    if (!last) return null;
+    drawPlot();
+    await plotQueue;
+    const el = $('plot');
+    if (!window.Plotly || !el || !el._fullLayout) return null;
+    return await Plotly.toImage(el, Object.assign(
+      { format: 'png', width: 1200, height: 675, scale: 2 }, opts));
+  },
+
+  // The plot as a standalone Python script (the save-py button's content).
+  plotPython() { return last ? pythonSource() : ''; },
+
+  // The plot as a standalone HTML page (the save-html button's content).
+  plotHtml() { return last ? htmlSource() : ''; },
+
+  // Trigger the normal browser downloads for the plot exports.
+  async savePlotPng(name = 'bode.png') {
+    const url = await this.plotPng();
+    if (!url) return null;
+    downloadDataURL(name, url);
+    return name;
+  },
+  savePlotPy(name = 'plot.py') {
+    if (!last) return null;
+    download(name, pythonSource(), 'text/x-python');
+    return name;
   },
 };

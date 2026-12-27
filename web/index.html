@@ -34,7 +34,8 @@
   <span class="spacer"></span>
   <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
   <button id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
-  <button id="btn-open" class="ghost">Open .envlp</button>
+  <button id="btn-open" class="ghost"
+          title="Open an ENVLP .envlp, a legacy .scx sheet, or an LTspice .asc schematic">Open…</button>
   <button id="btn-save" class="ghost">Save .envlp</button>
   <button id="btn-export" class="ghost">Export image</button>
   <button id="btn-examples" class="ghost">Examples…</button>
@@ -113,6 +114,7 @@
             <option value="noise">Noise</option>
           </select>
           <button id="save-html" class="ghost">Save HTML…</button>
+          <button id="save-png" class="ghost">Save PNG…</button>
           <button id="save-py" class="ghost">Save Python…</button>
         </div>
         <div id="plot"></div>
@@ -275,170 +277,178 @@
     <span class="spacer"></span>
     <button id="help-close" class="ghost">Close</button>
   </div>
+  <nav class="htabs" id="help-tabs">
+    <button data-tab="getstarted" class="on">Getting started</button>
+    <button data-tab="shortcuts">Shortcuts</button>
+    <button data-tab="analyses">Analyses</button>
+    <button data-tab="more">More features</button>
+  </nav>
 
-  <section>
+  <section class="htab" data-tab="getstarted">
     <h3>Getting started</h3>
     <ol>
-      <li><b>Place the parts.</b> Click a part in the palette on the left, then
-        click the canvas to drop it. The letter keys do the same: R resistor,
-        C capacitor, L inductor, V voltage source, B current source,
-        O op-amp, M MOSFET (press M again for the P-channel), Q BJT (again for
-        the PNP), G ground, Shift+G supply rail, D diode, T transformer,
-        I for the full list. While you are placing, Space rotates the part
-        and Shift+Space flips it; Esc cancels.</li>
-
-      <li><b>Wire them up.</b> Press W, click a pin or any grid point to
-        start a wire, then click the destination. Every click commits a
-        segment and the wire carries on from where it stopped. Space swaps
-        the route between horizontal-first and vertical-first, Enter ends the
-        wire, Esc cancels it. A wire that ends on another wire's endpoint
-        becomes one continuous wire; ending in the middle of another leaves
-        a junction dot. Moving a part takes the wires attached to its pins
-        with it, and a wire can be dragged: the segment under the cursor
-        moves sideways and the rest of the route stretches to follow.</li>
-
-      <li><b>Name the nets.</b> Press N, type one or more names separated by
-        spaces, then click each net in turn. Click a name to select it and
-        press Del to remove it.</li>
-
-      <li><b>Ground the circuit.</b> At least one GND symbol is required. The
-        supply rail (VDD) is optional; its voltage is an operating-point
-        setting, not a value on the symbol.</li>
+      <li><b>Place and wire.</b> Click a part in the palette (or press its
+        letter: R C L V B M Q D O T K …), then click the canvas. Space rotates
+        what you are placing, Shift+Space flips it, Esc cancels. Press W and
+        click pin to pin for a wire: landing on another wire's end joins them,
+        landing mid-wire leaves a junction dot, and moving a part carries its
+        wires. Name nets with N. Ground the circuit — at least one GND is
+        required; the supply rail (VDD) is optional and its voltage is an
+        operating-point setting, not a value on the symbol.</li>
 
       <li><b>Run an analysis.</b> Pick one on the right, fill in the fields it
         asks for, and press <b>Run analysis</b> (Ctrl+Enter). The left pane
-        shows the result typeset (Math) and as text (Report); the right pane
-        shows the Bode, Nyquist, Nichols or noise plot.</li>
+        shows the result typeset (Math) and as text (Report); the plot pane
+        shows the frequency response or waveform.</li>
 
-      <li><b>Adjust the parts.</b> Click a part to edit its value, its model
-        parameters (gm, ro, Cgs, and the passives' parasitics) and its
-        copies. Each model parameter has its own switch: a transistor's
-        capacitors are off until you turn them on, and a passive is ideal
-        until you give it a stray capacitance or a winding resistance.</li>
+      <li><b>Tune the parts.</b> Click a part to edit its value, its model
+        parameters and its copies (see below).</li>
+
+      <li><b>Open existing work.</b> <b>Open…</b> reads ENVLP <code>.envlp</code>,
+        legacy <code>.scx</code> and LTspice <code>.asc</code> sheets;
+        <b>Examples…</b> loads the bundled circuits; <b>Save .envlp</b> writes
+        the canonical format back.</li>
     </ol>
+
+    <h3>Adding and removing parasitics</h3>
+    <p>Select a part and its properties list every model parameter it carries:
+      gm, ro and the three MOSFET capacitances for transistors; en and fcn
+      where noise matters; stray capacitance, series resistance or lead
+      inductance for passives; Rout, Cin, Cout and Rin for amplifiers. Each
+      parameter has two switches:</p>
+    <ul>
+      <li><b>on</b> — include it in the netlist. Off means the ideal device:
+        parasitics stay stored but out of the math, so adding one never
+        destroys a tuned sheet and removing one restores the ideal case.</li>
+      <li><b>show</b> — print the value on the canvas beside the part.</li>
+    </ul>
+    <p>Copies multiply a device with mirror bookkeeping, so a four-unit copy
+      reports as 4× the unit's gm (and its noise follows the same ratio).</p>
     <p class="note">Drag the thin dividers between the panels to resize
       them.</p>
   </section>
 
-  <section>
-    <h3>Ignoring negligible terms</h3>
-    <p>ENVLP reports the <i>low-entropy</i> form of a result: every term is
-      ranked by its worst-case magnitude over the sweep, and the terms far
-      below the dominant one are dropped. The answer then reads like the
-      expression a designer would write by hand instead of a page of
-      negligible products.</p>
-    <p>Two thresholds decide what counts as negligible. They live in the
-      <i>negligible terms</i> section under the analysis options:</p>
-    <dl class="analyses">
-      <dt>Component value threshold</dt>
-      <dd>A series or parallel pair collapses when one element is at least
-        this many times the other. 10 (which is 20 dB) means a 10k in
-        parallel with a 1k is reported as the 1k.</dd>
-      <dt>Pole / zero threshold</dt>
-      <dd>A pole or a zero is dropped when it is more than this many times
-        the reference frequency. A pole above the top of the sweep is
-        dropped as well — it lies outside the analysed band.</dd>
-      <dt>Reference</dt>
-      <dd>What the pole/zero threshold is measured against: the
-        <i>dominant pole / zero</i>, or the <i>unity-gain bandwidth</i> (the
-        latter drops everything beyond a multiple of the crossover
-        frequency).</dd>
-    </dl>
-    <p><i>Ignore negligible terms</i> switches the whole reduction on and
-      off; with it off you get the exact, fully expanded expression.
-      <i>Approx roots</i> is independent: it lets a factor that cannot be
-      factored exactly be given by its numeric roots instead.</p>
-  </section>
-
-  <section>
+  <section class="htab" data-tab="shortcuts" hidden>
     <h3>Keyboard shortcuts</h3>
     <table class="keys">
-      <tr><td><kbd>R</kbd> <kbd>C</kbd> <kbd>L</kbd></td><td>resistor, capacitor, inductor</td></tr>
-      <tr><td><kbd>V</kbd> <kbd>B</kbd></td><td>voltage source, current source</td></tr>
-      <tr><td><kbd>M</kbd> / <kbd>Shift+M</kbd></td><td>N-MOSFET / P-MOSFET (press M again to switch)</td></tr>
-      <tr><td><kbd>Q</kbd> / <kbd>Shift+Q</kbd></td><td>NPN / PNP (press Q again to switch)</td></tr>
-      <tr><td><kbd>D</kbd></td><td>diode</td></tr>
-      <tr><td><kbd>O</kbd></td><td>op-amp</td></tr>
-      <tr><td><kbd>G</kbd> / <kbd>Shift+G</kbd></td><td>ground / supply rail (VDD)</td></tr>
-      <tr><td><kbd>T</kbd> <kbd>K</kbd></td><td>transformer, coupled inductors</td></tr>
-      <tr><td><kbd>I</kbd></td><td>component menu (every part)</td></tr>
-      <tr><td><kbd>W</kbd></td><td>wire tool</td></tr>
-      <tr><td><kbd>N</kbd></td><td>place net label(s)</td></tr>
-      <tr><td><kbd>Space</kbd></td><td>rotate the part being placed or the selection by 90°
-        (while wiring: swap the route)</td></tr>
-      <tr><td><kbd>Shift+Space</kbd></td><td>flip horizontally</td></tr>
-      <tr><td><kbd>Ctrl+Space</kbd></td><td>flip vertically</td></tr>
-      <tr><td><kbd>F</kbd></td><td>fit the components to the view</td></tr>
-      <tr><td><kbd>Del</kbd></td><td>delete the selection</td></tr>
+      <tr><td><kbd>R</kbd> <kbd>C</kbd> <kbd>L</kbd> · <kbd>V</kbd> <kbd>B</kbd></td><td>resistor, capacitor, inductor · voltage source, current source</td></tr>
+      <tr><td><kbd>M</kbd> · <kbd>Q</kbd></td><td>N-MOSFET / NPN — press again for the P-channel device</td></tr>
+      <tr><td><kbd>D</kbd> <kbd>O</kbd> <kbd>T</kbd> <kbd>K</kbd></td><td>diode · op-amp · transformer · coupled inductors</td></tr>
+      <tr><td><kbd>G</kbd> · <kbd>Shift+G</kbd></td><td>ground · supply rail (VDD)</td></tr>
+      <tr><td><kbd>I</kbd> · <kbd>W</kbd> · <kbd>N</kbd></td><td>component menu · wire tool · place net labels</td></tr>
+      <tr><td><kbd>Space</kbd> · <kbd>Shift+Space</kbd> · <kbd>Ctrl+Space</kbd></td><td>rotate 90° · flip horizontally · flip vertically (while wiring: swap the route)</td></tr>
+      <tr><td><kbd>F</kbd> · <kbd>F7</kbd> · <kbd>Del</kbd> · <kbd>Esc</kbd></td><td>fit view · dot grid · delete selection · cancel</td></tr>
       <tr><td><kbd>Enter</kbd></td><td>end the wire being drawn</td></tr>
-      <tr><td><kbd>Esc</kbd></td><td>cancel the current action</td></tr>
-      <tr><td><kbd>U</kbd> / <kbd>Shift+U</kbd></td><td>undo / redo</td></tr>
-      <tr><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>undo / redo</td></tr>
-      <tr><td><kbd>Ctrl+Enter</kbd></td><td>run the analysis</td></tr>
-      <tr><td><kbd>F1</kbd> / <kbd>?</kbd></td><td>this help</td></tr>
+      <tr><td><kbd>U</kbd> / <kbd>Shift+U</kbd> · <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>undo / redo</td></tr>
+      <tr><td><kbd>Ctrl+Enter</kbd> · <kbd>F1</kbd> / <kbd>?</kbd></td><td>run the analysis · this help</td></tr>
     </table>
     <p class="note">Shortcuts are ignored while you are typing in a field.</p>
   </section>
 
-  <section>
-    <h3>What each analysis does</h3>
+  <section class="htab" data-tab="analyses" hidden>
+    <h3>The analyses</h3>
     <dl class="analyses">
       <dt>Transfer function H(s)</dt>
-      <dd>The small-signal gain from the input source to the output, as a
-        rational function of s. It reports the DC gain, the pole and zero
-        corner frequencies, the dominant time constant and the factored
-        form of the result.</dd>
+      <dd>The small-signal gain from input source to output as a factored
+        rational function: DC gain, pole and zero corners, dominant time
+        constant.</dd>
 
       <dt>AC (small-signal)</dt>
-      <dd>The small-signal response of the whole circuit: every independent
-        source is excited with its own AC value and the responses are
-        superposed. There is no input source to name, so the analysis has no
-        <i>in</i> field.</dd>
+      <dd>Every independent source excited with its own AC value and the
+        responses superposed — so there is no <i>in</i> field.</dd>
 
       <dt>DC operating point</dt>
-      <dd>The large-signal bias of the circuit: the voltage at every node and
-        the operating point of every device (its drain current and its
-        saturation voltage). The device model, the supply rail and the
-        threshold voltages are set in the <i>operating point</i> section,
-        which belongs to this analysis alone.</dd>
+      <dd>The large-signal bias, reported from the rails inward: node voltages
+        and every device's terminal quantities (BJTs give Vbe, Vce, Ic and Ib).
+        The device model, supply rail and thresholds are set here.</dd>
 
       <dt>PSR / PSRR</dt>
-      <dd>How much of the ripple on the supply rail reaches the output: the
-        power supply rejection, referred to the output.</dd>
+      <dd>Supply-rail ripple referred to the output; pick which supply symbol
+        to perturb.</dd>
 
       <dt>Loop gain (return ratio)</dt>
-      <dd>The return ratio of the feedback loop, by the Rosenstark method.
-        Name the amplifier in <i>ref. amplifier</i>: it is the part whose
-        gain is set to zero to break the loop. The report gives the
-        asymptotic gain, the return ratio, the feedback factor and the
+      <dd>The Rosenstark return ratio. Name the amplifier in <i>ref.
+        amplifier</i> (the part whose gain is zeroed to break the loop); the
+        report gives asymptotic gain, return ratio, feedback factor and
         closed-loop gain.</dd>
 
-      <dt>Short-circuit current</dt>
-      <dd>The current that flows into the output node when it is shorted to
-        ground. The short is the excitation, so this analysis has no input
-        source to name either.</dd>
-
-      <dt>Input impedance</dt>
-      <dd>The impedance seen by the input source: the voltage across it per
-        amp of drive. It is the source's own response, so it needs the input
-        source and no output.</dd>
-
-      <dt>Output impedance</dt>
-      <dd>The impedance seen looking back into the output, with every source
-        turned off. It needs the output node and no input source.</dd>
+      <dt>Short-circuit current · Input impedance · Output impedance</dt>
+      <dd>The output current into a short; the impedance seen by the input
+        source; the impedance looking back into the output with every source
+        off. Each needs only the one port it measures.</dd>
 
       <dt>Noise</dt>
-      <dd>The output noise density and the input-referred noise, integrated
-        over the sweep band, with the contribution of each source broken
-        out. The input may be a voltage or current source; the output may
-        be a node <i>V(out)</i> or a branch current <i>I(R1)</i>.</dd>
+      <dd>Output and input-referred noise density over the sweep band, each
+        source under its own named transfer, plus the integrated rms. The
+        output may be a node or a branch current.</dd>
 
       <dt>Differential (Adm / Acm / CMRR)</dt>
-      <dd>The differential gain, the common-mode gain and the common-mode
-        rejection ratio of a differential pair. The input is a differential
-        port (<i>in+</i> and <i>in−</i>) and the output is a port too, given
-        as two nodes.</dd>
+      <dd>Differential gain, common-mode gain and rejection of a differential
+        pair: an in+/in− port driving a two-node output port.</dd>
+
+      <dt>Transient</dt>
+      <dd>The time-domain waveform (backward Euler). Linear first- and
+        second-order circuits also get the closed-form step equation,
+        linearised about the settled operating point.</dd>
     </dl>
+
+    <h3>What ignoring negligible terms does</h3>
+    <p>ENVLP reports the form a designer would write by hand: terms ranked by
+      worst-case magnitude over the sweep, everything far below the dominant
+      one dropped. The knobs live in <i>negligible terms</i> under the
+      analysis options:</p>
+    <ul>
+      <li><b>Component value threshold</b> — a series or parallel pair
+        collapses when one element is this many times the other (10 = 20 dB:
+        a 10k parallel with a 1k reports as the 1k).</li>
+      <li><b>Pole / zero threshold</b> — poles and zeros beyond this multiple
+        of the reference are dropped, and anything above the top of the sweep
+        goes too; <b>Reference</b> picks the dominant pole/zero or the
+        unity-gain bandwidth.</li>
+      <li><i>Ignore negligible terms</i> switches the reduction off entirely
+        for the exact expanded form. <i>Approx roots</i> is independent: it
+        lets an unfactorable polynomial be given by its numeric roots.</li>
+    </ul>
+  </section>
+
+  <section class="htab" data-tab="more" hidden>
+    <h3>Drawing and notation</h3>
+    <p>The palette's <b>Notation</b> tab carries cosmetic marks that take no
+      part in the netlist: plus/minus/arrow flags, logic gates, ADC/DAC,
+      switch, SPDT, T-gate and comparator symbols, shapes (circle, rectangle,
+      triangle, diamond, pin, dot) and free text notes. Shapes sit on a
+      background or foreground layer and can be re-ordered. The electrically
+      live building blocks — summing junction and multiplier — live in the
+      Components tab alongside the parts.</p>
+
+    <h3>Opening and importing</h3>
+    <p><b>Open…</b> brings over LTspice <code>.asc</code> sheets: parts
+      (values and device sizes), wires, net labels, ground flags, and the
+      first sheet's <code>.ac</code> sweep and <code>.op</code> request.
+      Anything ENVLP cannot carry — unsupported symbols (JFETs, switches,
+      potentiometers), other directives (<code>.meas</code>, <code>.dc</code>,
+      model files), sheets past the first — is listed after the import instead
+      of being dropped silently. The four-pin MOSFET bulk lead ties to its
+      source, as discrete designs do.</p>
+
+    <h3>Plotting and exporting</h3>
+    <p>The plot pane switches between time, Bode, Nyquist, Nichols and noise
+      traces. <b>Save HTML…</b>, <b>Save PNG…</b> and <b>Save Python…</b>
+      write the plot as a standalone page, an image, or a runnable sympy /
+      numpy / plotly script; <b>Export image</b> writes the schematic
+      itself as SVG, PNG or JPG framed to the parts. The values table copies
+      with the buttons under the results.</p>
+
+    <h3>LaTeX and the Math tab</h3>
+    <p>Results are typeset with MathJax straight onto the Math tab. <b>Add to
+      canvas</b> places the typeset equation as a note on the schematic (it
+      travels with the document), <b>Copy LaTeX</b> takes it to the clipboard,
+      and the Report tab keeps the plain-text form of everything.</p>
+
+    <h3>For scripts and agents</h3>
+    <p>The page exposes a scripting API on <code>window.envlp</code>
+      (open / apply / analyze / serialize / image / plot exports) and
+      documents it, with the file format, at <code>/llms.txt</code>.</p>
   </section>
 </dialog>
 

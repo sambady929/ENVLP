@@ -4,6 +4,7 @@
 #include "SymbolGeom.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace envlp {
@@ -34,10 +35,15 @@ std::vector<Pt> pin_offsets(Kind k) {
         return {{-30, 0}, {30, 0}}; // in , out
     case Kind::E:
     case Kind::G:
+        // out+ , out- , ctrl+ , ctrl-   (output port on the right, the
+        // control side on the left -- matches the drawn polarity marks)
+        return {{40, -10}, {40, 10}, {-40, -10}, {-40, 10}};
     case Kind::CCCS:
     case Kind::CCVS:
-        // out+ , out- , ctrl+ , ctrl-
-        return {{40, -10}, {40, 10}, {-40, -10}, {-40, 10}};
+        // ctrl+ , ctrl- , out+ , out- -- the opposite pin order to E/G, so
+        // the control side (the input port, drawn with its polarity marks
+        // on the left) gets the left-hand offsets.
+        return {{-40, -10}, {-40, 10}, {40, -10}, {40, 10}};
     case Kind::NULLOR:
         // in+ , in- , out+ , out-   (nullator input port on the left, norator
         // output port on the right -- a boxed two-port like the sources above)
@@ -106,7 +112,6 @@ std::vector<Pt> pin_offsets(Kind k) {
     default:
         return {}; // arrow/text/plus/minus/dot have no connection points
     }
-    return {};
 }
 
 std::vector<Pt> electrical_pin_offsets(Kind k) {
@@ -176,17 +181,24 @@ Pt pin_outward(const syms::Component& c, const Placement& pl, int pin_index) {
         break;
     case Kind::PMOS:
     case Kind::PNP:
-        // S/E top, G/B left, D/C bottom
-        local = (pin_index == 0) ? Pt{0, -1}
+        // S/E top, G/B left, D/C bottom: the vertical mapping is the
+        // NMOS/NPN one upside down -- pin 0 (D/C) sits at +y (bottom),
+        // pin 2 (S/E) at -y (top). The old mapping sent wires from D/C
+        // north and S/E south: straight through the symbol body.
+        local = (pin_index == 0) ? Pt{0, 1}
                 : (pin_index == 1) ? Pt{-1, 0}
-                                   : Pt{0, 1};
+                                   : Pt{0, -1};
         break;
     case Kind::E:
     case Kind::G:
-    case Kind::CCCS:
-    case Kind::CCVS:
         // out+ , out- , ctrl+ , ctrl-
         local = (pin_index == 0 || pin_index == 1) ? Pt{1, 0} : Pt{-1, 0};
+        break;
+    case Kind::CCCS:
+    case Kind::CCVS:
+        // ctrl+ , ctrl- , out+ , out- -- the opposite order to E/G: the
+        // control side (input) escapes west, the output side east.
+        local = (pin_index == 0 || pin_index == 1) ? Pt{-1, 0} : Pt{1, 0};
         break;
     case Kind::OPAMP:
     case Kind::OTA:
@@ -355,19 +367,73 @@ LocalBox component_body_local_box(const syms::Component& c) {
     return body_local_box(c.kind);
 }
 
+// The character count a typeset note will actually display. TeX command
+// names (\cdot, \frac, \left(, greek letters, ...) are far longer than the
+// glyphs they render, and braces, `$`, `^`/`_` and whitespace render
+// nothing; counting raw characters overestimates an equation note's width
+// two- to three-fold, and an inflated box inflates every export crop and
+// frame around it.
+size_t note_visible_len(const std::string& s) {
+    // Commands that render no glyph of their own; their contents are
+    // counted by the main loop.
+    static const char* kStructural[] = {
+        "frac", "dfrac", "tfrac", "left", "right", "sqrt", "text", "textrm",
+        "mathrm", "mathbf", "mathit", "mathtt", "mathsf", "mathbb",
+        "underline", "overline", "hat", "bar", "vec", "tilde", "dot",
+        "ddot", "widehat", "widetilde", "overrightarrow", "begin", "end",
+        "displaystyle", "limits", "substack", "smash", "raisebox", "hspace",
+        "kern", "mkern", "mskip", "allowbreak", "mbox", "phantom",
+        "hphantom", "vphantom", "stackrel", "binom", "brace", nullptr};
+    size_t n = 0;
+    for (size_t i = 0; i < s.size();) {
+        char ch = s[i];
+        if (ch == '\\') {
+            ++i;
+            size_t j = i;
+            while (j < s.size() && std::isalpha((unsigned char)s[j])) ++j;
+            const std::string cmd = s.substr(i, j - i);
+            i = j;
+            bool structural = false;
+            for (const char** g = kStructural; *g; ++g)
+                if (cmd == *g) { structural = true; break; }
+            if (!structural) n += 1; // symbols and operators are one glyph
+            continue;
+        }
+        if (ch == '{' || ch == '}' || ch == '$' || ch == '^' || ch == '_' ||
+            ch == ' ' || ch == '\t' || ch == '\n') {
+            ++i; // TeX math mode renders none of these
+            continue;
+        }
+        ++i;
+        n += 1;
+    }
+    return n;
+}
+
 // The text/port notations have content-dependent bounds: the glyph alone is
 // not enough, because a long note or port name is still part of the object.
 void note_world_box(const syms::Component& c, const Placement& pl,
                     double pad, double& x0, double& y0, double& x1,
                     double& y1) {
     const double fs = std::max(6, std::min(72, c.note_font_size));
-    const double len = double(std::max<size_t>(1, c.value_text.size()));
+    // The width follows the glyphs the note will actually show, not the
+    // length of its TeX source (see note_visible_len).
+    const double len =
+        double(std::max<size_t>(1, note_visible_len(c.value_text)));
     const double text_w = std::max(20.0, 0.62 * fs * len);
     if (c.kind == Kind::ANNOT_TEXT) {
         x0 = pl.x - text_w / 2.0;
         x1 = pl.x + text_w / 2.0;
-        y0 = pl.y - fs * 0.7;
-        y1 = pl.y + fs * 0.7;
+        // A fraction or radical stands roughly twice as tall as a line of
+        // plain text; give it the room so a crop never shears the numerator.
+        const bool tall =
+            c.value_text.find("frac") != std::string::npos ||
+            c.value_text.find("sqrt") != std::string::npos ||
+            c.value_text.find("sum") != std::string::npos ||
+            c.value_text.find("int") != std::string::npos;
+        const double hy = fs * (tall ? 1.15 : 0.7);
+        y0 = pl.y - hy;
+        y1 = pl.y + hy;
     } else { // ANNOT_PIN: glyph at the origin, label beside its circle
         // The circle is local (0,-7). Rotation/flip moves it, but the port
         // text is always drawn horizontally beside the rotated circle. The

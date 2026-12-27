@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<envlp version="2">
+  <netlist>
+    <tech dc-mode="0" vdd="5" vthn="0.6" vthp="0.6" is="1e-16" uncox="0.0002" upcox="0.0001" assume-saturation="true" include-clm="false"/>
+    <request input="V1" output="V(out)" f0="671" f-start="1" f-stop="1000000" sweep="0" points="10" prune="true" parallel="true" approx="true" pole-ref="0" component-threshold="10" pole-zero-threshold="1000" threshold-db="20" pole-zero-threshold-db="60" global="false" normalize="true"/>
+    <components>
+      <component id="V1" kind="V" value="" size-db="0">
+        <pin name="+" net="in"/>
+        <pin name="-" net="0"/>
+        <source dc="0" ac="1"/>
+      </component>
+      <component id="R1" kind="R" value="16k" size-db="0">
+        <pin name="a" net="in"/>
+        <pin name="b" net="n1"/>
+      </component>
+      <component id="R2" kind="R" value="16k" size-db="0">
+        <pin name="a" net="n1"/>
+        <pin name="b" net="n2"/>
+      </component>
+      <component id="C1" kind="C" value="22n" size-db="0">
+        <pin name="a" net="out"/>
+        <pin name="b" net="n1"/>
+      </component>
+      <component id="C2" kind="C" value="10n" size-db="0">
+        <pin name="a" net="n2"/>
+        <pin name="b" net="0"/>
+      </component>
+      <component id="E1" kind="E" value="1" size-db="0">
+        <pin name="out+" net="out"/>
+        <pin name="out-" net="0"/>
+        <pin name="ctrl+" net="n2"/>
+        <pin name="ctrl-" net="0"/>
+      </component>
+      <component id="GND1" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+      <component id="GND2" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+      <component id="GND3" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+      <component id="GND4" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+    </components>
+    <analyses>
+      <analysis kind="Transfer function (H(s))" input="V1" output="V(out)" probe="" f-start="1" f-stop="1e+06" sweep="0" points="10" prune="true" parallel="true" enabled="true" approx="true" title="Transfer function (H(s))" port-p="" port-n="" component-threshold="10" pole-zero-threshold="1000" pole-ref="0"/>
+    </analyses>
+  </netlist>
+  <schematic>
+    <placements>
+      <placement ref="V1" x="120" y="190" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="R1" x="200" y="140" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="R2" x="300" y="140" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="C1" x="250" y="80" rot="270" flip-h="false" flip-v="false"/>
+      <placement ref="C2" x="330" y="200" rot="270" flip-h="false" flip-v="false"/>
+      <placement ref="E1" x="430" y="140" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="GND1" x="120" y="230" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="GND2" x="330" y="245" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="GND3" x="390" y="175" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="GND4" x="470" y="175" rot="0" flip-h="false" flip-v="false"/>
+    </placements>
+    <wires>
+      <wire id="w1" net="in">
+        <start ref="V1" pin="+"/>
+        <end ref="R1" pin="a"/>
+        <point x="120" y="140"/>
+        <waypoint x="120" y="140"/>
+      </wire>
+      <wire id="w2" net="0">
+        <start ref="V1" pin="-"/>
+        <end ref="GND1" pin="GND"/>
+      </wire>
+      <wire id="w3" net="n1">
+        <start ref="R1" pin="b"/>
+        <end ref="R2" pin="a"/>
+      </wire>
+      <wire id="w4" net="n1">
+        <start ref="C1" pin="b"/>
+        <end x="250" y="140"/>
+      </wire>
+      <wire id="w5" net="out">
+        <start ref="E1" pin="out+"/>
+        <end ref="C1" pin="a"/>
+        <point x="510" y="130"/>
+        <waypoint x="510" y="130"/>
+        <point x="510" y="30"/>
+        <waypoint x="510" y="30"/>
+        <point x="250" y="30"/>
+        <waypoint x="250" y="30"/>
+      </wire>
+      <wire id="w6" net="n2">
+        <start ref="R2" pin="b"/>
+        <end ref="C2" pin="a"/>
+      </wire>
+      <wire id="w7" net="n2">
+        <start ref="R2" pin="b"/>
+        <end ref="E1" pin="ctrl+"/>
+        <point x="390" y="140"/>
+        <waypoint x="390" y="140"/>
+      </wire>
+      <wire id="w8" net="0">
+        <start ref="C2" pin="b"/>
+        <end ref="GND2" pin="GND"/>
+      </wire>
+      <wire id="w9" net="0">
+        <start ref="E1" pin="ctrl-"/>
+        <end ref="GND3" pin="GND"/>
+      </wire>
+      <wire id="w10" net="0">
+        <start ref="E1" pin="out-"/>
+        <end ref="GND4" pin="GND"/>
+      </wire>
+    </wires>
+    <labels>
+      <label net="in" text="in" x="145" y="140" text-x="154.58" text-y="129.25" font-size="9" rotation="0"/>
+      <label net="out" text="out" x="490" y="130" text-x="499.58" text-y="119.25" font-size="9" rotation="0"/>
+    </labels>
+  </schematic>
+</envlp>

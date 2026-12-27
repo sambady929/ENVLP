@@ -13,3 +13,5 @@ web/mathjax/
 web/plotly/
 web/examples/
 
+
+build-release/

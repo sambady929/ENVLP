@@ -2,6 +2,7 @@
 
 #include "AnalysisPanel.h"
 #include "AnalysisResultsFrame.h"
+#include "FlatButton.h"
 #include "PalettePanel.h"
 #include "PropertiesPanel.h"
 #include "SchematicCanvas.h"
@@ -17,6 +18,18 @@
 #include <wx/toolbar.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
+// wxWidgets 3.3 renamed wx/clipboard.h to wx/clipbrd.h; pick whichever the
+// toolchain's wx provides.
+#if defined(__has_include)
+#if __has_include(<wx/clipbrd.h>)
+#include <wx/clipbrd.h>
+#else
+#include <wx/clipboard.h>
+#endif
+#else
+#include <wx/clipboard.h>
+#endif
+#include <wx/dataobj.h>
 
 namespace envlp {
 
@@ -43,7 +56,7 @@ const char* kShortcutsText =
     "  V B              voltage source, current source\n"
     "  M                N-MOSFET   (press M again) P-MOSFET\n"
     "  Q                NPN        (press Q again) PNP\n"
-    "  D  or  Y         diode\n"
+    "  D                diode\n"
     "  O                op-amp\n"
     "  G                ground     (Shift+G) supply rail (VDD)\n"
     "  T  K             transformer, coupled inductors\n"
@@ -88,11 +101,12 @@ const char* kHowtoText =
     "      so there is no 'in' field.\n"
     "\n"
     "  \"DC operating point\"\n"
-    "      The large-signal bias: node voltages and each device's Id/Vdsat.\n"
-    "      Pick the model with the 'mode' selector and set the supply rail\n"
-    "      (VDD) and Vthn/Vthp (uCox for square law) in 'DC analysis options'.\n"
-    "      A VDD symbol carries no value of its own -- the rail voltage is\n"
-    "      this analysis setting.\n"
+    "      The large-signal bias, reported from the rails inward: node\n"
+    "      voltages and each device's terminal quantities (BJTs give Vbe,\n"
+    "      Vce, Ic and Ib). Pick the model with the 'mode' selector and set\n"
+    "      the supply rail (VDD) and Vthn/Vthp (uCox for square law) in\n"
+    "      'DC analysis options'. A VDD symbol carries no value of its own --\n"
+    "      the rail voltage is this analysis setting.\n"
     "\n"
     "  \"PSR / PSRR\"\n"
     "      Ripple on the supply rail referred to the output; set which\n"
@@ -110,7 +124,18 @@ const char* kHowtoText =
     "\n"
     "  \"Noise\"\n"
     "      Output and input-referred noise density, integrated over the\n"
-    "      sweep band, with a per-source contribution breakdown.\n"
+    "      sweep band, each source under its own named transfer with a\n"
+    "      per-source contribution breakdown.\n"
+    "\n"
+    "  \"Transient\" (web build)\n"
+    "      Time-domain waveform; linear 1st/2nd-order circuits also get the\n"
+    "      closed-form step equation about the settled operating point.\n"
+    "\n"
+    "IMPORTING LTSPICE SHEETS\n"
+    "      File > Open reads .asc sheets: parts, values, wires, net labels,\n"
+    "      ground flags and the first sheet's .ac sweep / .op request come\n"
+    "      over; unsupported symbols, other directives and later sheets are\n"
+    "      listed after the import instead of dropped silently.\n"
     "\n"
     "\"ignore negligible\" (on each card, or the toolbar) drops terms far\n"
     "below the dominant one so the result stays readable.";
@@ -121,7 +146,7 @@ const char* kExperimentalText =
     "Analysis panel.\n"
     "\n"
     "  DC analysis\n"
-    "      Large-signal operating point (three model modes). Pick the mode\n"
+    "      Large-signal operating point (two model modes). Pick the mode\n"
     "      on the card, then set the supply rail, Vthn/Vthp/uCox and per-device\n"
     "      W/L in 'DC analysis options'. An ideal\n"
     "      current-source output with no resistive load is genuinely\n"
@@ -150,6 +175,19 @@ void show_text_window(wxWindow* parent, const wxString& title,
     if (mono.IsOk()) tc->SetFont(mono);
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(tc, 1, wxEXPAND | wxALL, frame->FromDIP(8));
+    // The copy button the header comment promises: the help texts are long,
+    // and selecting them inside a rich read-only control is fiddly.
+    auto* row = new wxBoxSizer(wxHORIZONTAL);
+    row->AddStretchSpacer(1);
+    auto* copy = new wxButton(frame, wxID_ANY, "Copy");
+    copy->Bind(wxEVT_BUTTON, [body](wxCommandEvent&) {
+        if (!wxTheClipboard->Open()) return;
+        wxTheClipboard->SetData(new wxTextDataObject(body));
+        wxTheClipboard->Close();
+    });
+    row->Add(copy, 0);
+    sizer->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,
+               frame->FromDIP(8));
     frame->SetSizer(sizer);
     frame->Show();
 }
@@ -165,7 +203,6 @@ enum {
     ID_UNDO,
     ID_REDO,
     ID_ABOUT_APP,
-    ID_INSTANCE,
     ID_IGNORE_NEG,
     ID_WIRE_TOOL,
     ID_SELECT_TOOL,
@@ -198,6 +235,8 @@ wxBEGIN_EVENT_TABLE(MainFrame, wxFrame)
     EVT_MENU(ID_COPY, MainFrame::on_copy)
     EVT_MENU(ID_PASTE, MainFrame::on_paste)
     EVT_MENU(ID_SHOW_GRID, MainFrame::on_show_grid)
+    EVT_MENU(ID_TAB_CLOSE, MainFrame::on_tab_close)
+    EVT_MENU(ID_NET_LABEL, MainFrame::on_net_label)
     EVT_CHAR_HOOK(MainFrame::on_char_hook)
 wxEND_EVENT_TABLE()
 
@@ -234,7 +273,8 @@ const SchematicPage* MainFrame::page() const {
 void MainFrame::build_menu() {
     auto* file = new wxMenu;
     file->Append(ID_NEW, "&New\tCtrl+N", "New schematic");
-    file->Append(ID_OPEN, "&Open...\tCtrl+O", "Open schematic in a new tab");
+    file->Append(ID_OPEN, "&Open...\tCtrl+O",
+                 "Open a schematic (.envlp, .scx or LTspice .asc) in a new tab");
     file->AppendSeparator();
     file->Append(ID_SAVE, "&Save\tCtrl+S", "Save schematic");
     file->Append(ID_SAVE_AS, "Save &As...\tCtrl+Shift+S");
@@ -269,7 +309,7 @@ void MainFrame::build_menu() {
                  "Zoom to frame every component (also F)");
     view->AppendSeparator();
     view->AppendCheckItem(ID_SHOW_GRID, "Show &grid\tF7",
-                          "Toggle the 10-unit dot grid");
+                          "Toggle the 5-unit dot grid");
     view->Check(ID_SHOW_GRID, true);
     view->AppendSeparator();
     view->Append(
@@ -295,29 +335,48 @@ void MainFrame::build_menu() {
 }
 
 void MainFrame::build_toolbar() {
-    // Use flat text tools on the muted chrome background (analog-canvas's
-    // toolbar-row). Select / Wire are radio-style check tools so the active
-    // tool reads as "pressed" (accent) the way the reference draw-tools do.
-    toolbar_ = CreateToolBar(wxTB_HORIZONTAL | wxTB_TEXT | wxTB_NOICONS |
-                             wxTB_FLAT | wxTB_NODIVIDER);
-    toolbar_->SetBackgroundColour(theme::surface_muted);
+    // A flat tool row in the web app's language: a white bar with a hairline
+    // underline, ghost buttons for the actions, and the active tool marked with
+    // an accent tint (the way the palette marks the selected part).
+    toolbar_ = new wxPanel(this, wxID_ANY);
+    toolbar_->SetBackgroundColour(theme::surface);
+    auto* sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->AddSpacer(FromDIP(8));
 
-    auto add = [&](int id, const wxString& label, const wxString& help) {
-        toolbar_->AddTool(id, label, wxBitmapBundle(), help);
+    auto add = [&](const wxString& label, int id, ButtonStyle style,
+                   const wxString& tip) {
+        auto* b = new FlatButton(toolbar_, label, style);
+        b->set_id(id);
+        b->SetToolTip(tip);
+        sizer->Add(b, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+        return b;
     };
-    toolbar_->AddRadioTool(ID_SELECT_TOOL, "Select", wxBitmapBundle(),
-                           wxBitmapBundle(), "Box-select and drag components");
-    toolbar_->AddRadioTool(ID_WIRE_TOOL, "Wire (W)", wxBitmapBundle(),
-                           wxBitmapBundle(), "Draw a wire");
-    toolbar_->ToggleTool(ID_SELECT_TOOL, true);
-    toolbar_->AddSeparator();
-    add(ID_NET_LABEL, "Net label (N)", "Name one or more nets");
-    add(ID_ZOOM_FIT, "Fit (F)", "Zoom to frame every component");
-    toolbar_->AddSeparator();
-    add(ID_IGNORE_NEG, "Negligible...", "Set the negligible-term thresholds");
-    toolbar_->Realize();
 
-    toolbar_->Bind(wxEVT_TOOL, [this](wxCommandEvent& e) {
+    tool_select_ = add("Select", ID_SELECT_TOOL, ButtonStyle::Normal,
+                        "Box-select and drag components");
+    tool_wire_ = add("Wire (W)", ID_WIRE_TOOL, ButtonStyle::Normal,
+                      "Draw a wire");
+    tool_select_->set_armed(true);
+
+    // A hairline rule between the tools and the actions.
+    sizer->AddSpacer(FromDIP(2));
+    auto* rule = new wxPanel(toolbar_, wxID_ANY);
+    rule->SetBackgroundColour(theme::border);
+    rule->SetMinSize(wxSize(1, FromDIP(20)));
+    sizer->Add(rule, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(6));
+
+    add("Net label (N)", ID_NET_LABEL, ButtonStyle::Ghost,
+        "Name one or more nets");
+    add("Fit (F)", ID_ZOOM_FIT, ButtonStyle::Ghost,
+        "Zoom to frame every component");
+    add("Negligible...", ID_IGNORE_NEG, ButtonStyle::Ghost,
+        "Set the negligible-term thresholds");
+
+    sizer->AddStretchSpacer(1);
+    toolbar_->SetSizer(sizer);
+    toolbar_->SetMinSize(wxSize(FromDIP(60), FromDIP(40)));
+
+    toolbar_->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) {
         SchematicPage* pg = page();
         switch (e.GetId()) {
         case ID_SELECT_TOOL:
@@ -327,8 +386,8 @@ void MainFrame::build_toolbar() {
         case ID_WIRE_TOOL:
             if (pg) pg->canvas->set_tool(Tool::Wire);
             sync_palette();
-            SetStatusText("Wire: click to start, click again to finish; Space "
-                          "swaps the route; Esc cancels.",
+            SetStatusText("Wire: click to start, then click each corner; "
+                          "click a pin to terminate; Enter ends, Esc cancels.",
                           0);
             break;
         case ID_NET_LABEL:
@@ -480,6 +539,8 @@ void MainFrame::build_layout() {
     sp_main_->SplitVertically(palette_, book_);
 
     auto* frame_sizer = new wxBoxSizer(wxVERTICAL);
+    // The tool row sits above the working area, like the web app's header.
+    frame_sizer->Add(toolbar_, 0, wxEXPAND);
     frame_sizer->Add(sp_main_, 1, wxEXPAND);
     SetSizer(frame_sizer);
 
@@ -567,11 +628,10 @@ SchematicPage* MainFrame::make_page(int insert_at) {
 
     int idx = insert_at < 0 ? int(pages_.size()) : insert_at;
     pages_.insert(pages_.begin() + idx, std::unique_ptr<SchematicPage>(pg));
-    // Indices shifted: adjust the active tab if it was after the insertion.
-    if (active_ >= idx) ++active_;
     book_->InsertPage(idx, host, "untitled", true);
 
     bind_page(pg);
+    // The new page becomes the active tab unconditionally.
     active_ = idx;
     book_->SetSelection(idx);
     palette_->SetDocument(&pg->doc);
@@ -641,6 +701,9 @@ void MainFrame::bind_page(SchematicPage* pg) {
     pg->props->on_label_font = [this, pg](int li, int size) {
         pg->canvas->set_label_font_size(li, size);
     };
+    // The panel honors the document's undo contract: snapshot before a
+    // property edit (one step per field-edit session, not per keystroke).
+    pg->props->on_push_undo = [pg] { pg->doc.push_undo(); };
 
     pg->analysis->refresh(&pg->doc);
     pg->analysis->on_changed = [this, pg] {
@@ -801,7 +864,6 @@ bool MainFrame::handle_shortcut(wxKeyEvent& e) {
     case 'D': return place(syms::Kind::D);
     case 'T': return place(syms::Kind::T);
     case 'K': return place(syms::Kind::K);
-    case 'Y': return place(syms::Kind::D); // common alternate for diode
     case 'O': case 'o': return place(syms::Kind::OPAMP);
     case 'W': case 'w':
         cv->set_tool(Tool::Wire);
@@ -811,7 +873,11 @@ bool MainFrame::handle_shortcut(wxKeyEvent& e) {
                       0);
         return true;
     case 'N': case 'n':
-        prompt_net_labels();
+        // Open the dialog after this key event has been consumed. Opening it
+        // synchronously inside the CHAR_HOOK lets the same 'n' fall through to
+        // the dialog's freshly focused text field, so the user sees an "n"
+        // they never typed.
+        CallAfter([this] { prompt_net_labels(); });
         return true;
     case 'F': case 'f':
         // F frames all components (repeated F toggles fit / back).
@@ -864,14 +930,10 @@ void MainFrame::sync_palette() {
     SchematicPage* pg = page();
     if (!pg) return;
     palette_->set_active(pg->canvas->tool(), pg->canvas->place_kind());
-    // Keep the toolbar radio buttons in step with the canvas tool (e.g. after
-    // the W / S keys), the way the reference's draw-tools reflect the mode.
-    if (toolbar_) {
-        Tool t = pg->canvas->tool();
-        toolbar_->ToggleTool(ID_SELECT_TOOL, t == Tool::Select);
-        toolbar_->ToggleTool(ID_WIRE_TOOL, t == Tool::Wire);
-        toolbar_->Refresh();
-    }
+    // Keep the tool buttons in step with the canvas tool (e.g. after the W / S
+    // keys), the way the reference's draw-tools reflect the mode.
+    if (tool_select_) tool_select_->set_armed(pg->canvas->tool() == Tool::Select);
+    if (tool_wire_) tool_wire_->set_armed(pg->canvas->tool() == Tool::Wire);
 }
 
 void MainFrame::show_instance_menu() {
@@ -981,6 +1043,7 @@ void MainFrame::on_new(wxCommandEvent&) { make_page(-1); }
 void MainFrame::on_open(wxCommandEvent&) {
     wxFileDialog dlg(this, "Open schematic", "", "",
                      "ENVLP circuits (*.envlp;*.scx)|*.envlp;*.scx|"
+                     "LTspice schematic (*.asc)|*.asc|"
                      "ENVLP XML (*.envlp;*.xml)|*.envlp;*.xml|"
                      "Legacy ENVLP (*.scx)|*.scx|All files (*.*)|*.*",
                      wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
@@ -1060,6 +1123,10 @@ void MainFrame::on_save_as(wxCommandEvent&) { do_save_as(); }
 
 void MainFrame::on_tab_close(wxCommandEvent&) { close_page(active_); }
 
+// The menu entry for the toolbar's "Place net label(s)..." button; the menu
+// command arrives as wxEVT_MENU, the toolbar button as wxEVT_BUTTON.
+void MainFrame::on_net_label(wxCommandEvent&) { prompt_net_labels(); }
+
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 AnalysisResultsFrame* MainFrame::ensure_results_frame() {
@@ -1097,8 +1164,10 @@ void MainFrame::on_redo_cmd() {
 void MainFrame::after_undo_redo() {
     SchematicPage* pg = page();
     if (!pg) return;
-    // the selection may point at something that no longer exists
+    // the selection may point at something that no longer exists, and an
+    // in-progress wire may refer to a path the undo has just removed
     pg->canvas->set_selection("");
+    pg->canvas->reset_wiring();
     pg->canvas->invalidate_nets(); // Document::undo/redo bypass the canvas
     pg->canvas->Refresh();
     pg->props->refresh(&pg->doc, "");
@@ -1122,18 +1191,8 @@ void MainFrame::run_card(int index) {
     }
 
     auto& cards = pg->analysis->cards();
-    if (cards.empty()) {
-        // no cards configured: fall back to one transfer-function run
-        AnalysisCard def;
-        def.input_ref = pg->doc.req.input_ref;
-        def.output = pg->doc.req.output;
-        def.sweep = pg->doc.req.sweep;
-        def.prune = pg->doc.req.prune;
-        def.use_parallel = pg->doc.req.use_parallel;
-        def.approx_factor = pg->doc.req.approx_factor;
-        cards.push_back(def);
-        pg->analysis->refresh(&pg->doc);
-    }
+    // run_card is only reachable from a card's own Run button, so a card
+    // always exists here; an out-of-range index is simply ignored below.
     if (index < 0 || index >= int(cards.size())) return;
     if (!cards[index].enabled) {
         wxMessageBox("This analysis step is disabled.", "Nothing to run",
@@ -1168,6 +1227,10 @@ void MainFrame::run_card(int index) {
     try {
         cr = syms::run_analysis(c, sp);
     } catch (const std::exception& e) {
+        // Drop the old plot too: it is not the answer to this analysis, and a
+        // stale result pointer must not be left for the plot panel to use.
+        pg->result.reset();
+        ensure_results_frame()->bode()->set_result(nullptr);
         wxMessageBox(wxString::FromUTF8(e.what()), "Analysis failed",
                      wxICON_ERROR, this);
         return;
@@ -1180,8 +1243,15 @@ void MainFrame::run_card(int index) {
     rf->results()->set_text(report);
     rf->results()->set_latex(cr.latex);
     rf->set_report(cr.latex, cr.latex_report);
+    // An analysis without a transfer function (a DC operating point, or a
+    // failed/invalid run) must clear the previous plot. Leaving the old
+    // result in place made the Bode tab look as if it still answered the new
+    // analysis, and its pointer-equality refresh check then skipped the next
+    // valid render.
     if (cr.has_transfer)
         pg->result = std::make_unique<syms::AnalysisResult>(cr.transfer);
+    else
+        pg->result.reset();
     rf->bode()->set_title(card.title);
     rf->bode()->set_result(pg->result.get());
     if (rf->lua()) rf->lua()->set_result(pg->result.get());

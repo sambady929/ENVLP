@@ -1,6 +1,7 @@
 // BodePanel: Bode (magnitude & phase), Nyquist, and Nichols plot canvas +
-// toolbar with axis-range spin controls and major/minor decade + dB grid.
+// toolbar with axis-range text fields and major/minor decade + dB grid.
 #include "BodePanel.h"
+#include "Assets.h"
 #include "core/Eng.h"
 #include "core/Engine.h"
 
@@ -70,16 +71,7 @@ wxString plotly_file() {
     static bool done = false;
     if (done) return cached;
     done = true;
-    wxFileName exe(wxStandardPaths::Get().GetExecutablePath());
-    wxFileName staged(exe.GetPathWithSep() + "plotly", "plotly-basic.min.js");
-    if (staged.FileExists()) {
-        cached = staged.GetFullPath();
-        return cached;
-    }
-    wxFileName dev(wxGetCwd(), "plotly-basic.min.js");
-    dev.AppendDir("resources");
-    dev.AppendDir("plotly");
-    if (dev.FileExists()) cached = dev.GetFullPath();
+    cached = assets::find("plotly", "plotly-basic.min.js");
     return cached;
 }
 
@@ -97,8 +89,11 @@ bool stage_plot_page(const wxString& js, const std::string& page,
     }
     // A fresh file name every render: WebView2 serves a file:// URL from its
     // cache, so re-writing plot.html and re-loading the same URL can show the
-    // *previous* figure (or nothing at all).
+    // *previous* figure (or nothing at all). The previous temp page is
+    // deleted when the new one is written, so the directory does not grow
+    // without bound across renders.
     static int page_seq = 0;
+    static std::string last_page;
     char name[48];
     std::snprintf(name, sizeof(name), "plot_%d.html", ++page_seq);
     wxFileName pg(dir.GetFullPath(), name);
@@ -108,6 +103,10 @@ bool stage_plot_page(const wxString& js, const std::string& page,
         f << page;
         if (!f) return false;
     }
+    if (!last_page.empty() && last_page != pg.GetFullPath().ToStdString()) {
+        wxRemoveFile(wxString(last_page));
+    }
+    last_page = pg.GetFullPath().ToStdString();
     wxString url = pg.GetFullPath();
     url.Replace("\\", "/");
     out_url = "file:///" + url;
@@ -273,10 +272,8 @@ void BodeCanvas::refresh_now() {
     // Only a new result / mode / title needs a page reload. An axis-range or
     // grid toggle is applied in place: reloading the page on every keystroke
     // was what made the tab flicker and take the web view down.
-    if (res_ != last_res_ || mode_ != last_mode_ || title_ != last_title_) {
-        last_res_ = res_;
-        last_mode_ = mode_;
-        last_title_ = title_;
+    if (needs_render_) {
+        needs_render_ = false;
         render_plot();
         return;
     }
@@ -316,10 +313,12 @@ void BodeCanvas::relayout_plot() {
 
 void BodeCanvas::set_result(const syms::AnalysisResult* r) {
     res_ = r;
+    needs_render_ = true;
     refresh_any();
 }
 
 void BodeCanvas::set_mode(PlotMode m) {
+    if (m != mode_) needs_render_ = true;
     mode_ = m;
     refresh_any();
 }
@@ -371,135 +370,6 @@ bool BodeCanvas::save_csv(const std::string& path) const {
         o << buf;
     }
     return bool(o);
-}
-
-bool BodeCanvas::save_svg(const std::string& path) const {
-    std::vector<double> f, mag, ph;
-    sample(f, mag, ph);
-    if (f.empty()) return false;
-
-    const int W = 760, Hh = 260, Hp = 200, mL = 60, mR = 20, mT = 20, gap = 40;
-    double mag_lo = 1e300, mag_hi = -1e300;
-    for (double m : mag)
-        if (std::isfinite(m)) { mag_lo = std::min(mag_lo, m); mag_hi = std::max(mag_hi, m); }
-    if (mag_lo > mag_hi) { mag_lo = -20; mag_hi = 20; }
-    double span = std::max(mag_hi - mag_lo, 1.0);
-    mag_lo -= span * 0.08;
-    mag_hi += span * 0.08;
-    double ph_lo = -200, ph_hi = 200;
-    if (!ph.empty()) {
-        double pmin = 1e300, pmax = -1e300;
-        for (double p : ph) if (std::isfinite(p)) {
-            pmin = std::min(pmin, p); pmax = std::max(pmax, p);
-        }
-        if (pmin <= pmax) { ph_lo = pmin - 10; ph_hi = pmax + 10; }
-    }
-    double f0, f1;
-    int npts;
-    band(f0, f1, npts);
-    const double lr = std::log10(f1 / f0);
-
-    auto X = [&](double fr) { return mL + std::log10(fr / f0) / lr * (W - mL - mR); };
-    auto Ym = [&](double db) { return mT + Hh - (db - mag_lo) / (mag_hi - mag_lo) * Hh; };
-    auto Yp = [&](double deg) { return mT + Hh + gap + Hp - (deg - ph_lo) / (ph_hi - ph_lo) * Hp; };
-
-    std::ostringstream s;
-    int totalH = mT + Hh + gap + Hp + 40;
-    s << "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" << W
-      << "\" height=\"" << totalH << "\" viewBox=\"0 0 " << W << " " << totalH << "\">\n";
-    s << "<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>\n";
-    s << "<g font-family=\"Arial\" font-size=\"11\">\n";
-    if (!title_.empty())
-        s << "<text x=\"" << mL << "\" y=\"" << (mT - 4) << "\" font-size=\"13\" fill=\"#222\">"
-          << escape_xml(title_) << "</text>\n";
-    s << "<rect x=\"" << mL << "\" y=\"" << mT << "\" width=\"" << (W - mL - mR)
-      << "\" height=\"" << Hh << "\" fill=\"none\" stroke=\"#c8c8cf\"/>\n";
-    s << "<rect x=\"" << mL << "\" y=\"" << (mT + Hh + gap) << "\" width=\""
-      << (W - mL - mR) << "\" height=\"" << Hp << "\" fill=\"none\" stroke=\"#c8c8cf\"/>\n";
-    // Major + minor decade lines
-    {
-        int e0 = int(std::floor(std::log10(f0) - 1e-9));
-        int e1 = int(std::ceil(std::log10(f1) + 1e-9));
-        for (int e = e0; e <= e1; ++e) {
-            double fr = std::pow(10.0, e);
-            if (fr < f0 * 0.999 || fr > f1 * 1.001) continue;
-            double x = X(fr);
-            s << "<line x1=\"" << x << "\" y1=\"" << mT << "\" x2=\"" << x << "\" y2=\""
-              << (mT + Hh) << "\" stroke=\"#d8d8e0\"/>\n";
-            s << "<text x=\"" << (x + 2) << "\" y=\"" << (mT + Hh + gap + Hp + 14)
-              << "\" fill=\"#666\">" << syms::eng::format_eng(fr, 1) << "</text>\n";
-            // minor lines at 2..9 within this decade
-            for (int k = 2; k <= 9; ++k) {
-                double fr2 = fr * k;
-                if (fr2 < f0 || fr2 > f1) continue;
-                double x2 = X(fr2);
-                s << "<line x1=\"" << x2 << "\" y1=\"" << mT << "\" x2=\"" << x2 << "\" y2=\""
-                  << (mT + Hh) << "\" stroke=\"#eeeef2\"/>\n";
-            }
-        }
-    }
-    // magnitude horizontal grid
-    {
-        double step = 10.0;
-        if (mag_hi - mag_lo > 200) step = 50;
-        else if (mag_hi - mag_lo > 80) step = 20;
-        int db = int(std::floor(mag_lo / step) * int(step));
-        for (; db <= mag_hi; db += int(step)) {
-            double y = Ym(db);
-            s << "<line x1=\"" << mL << "\" y1=\"" << y << "\" x2=\"" << (W - mR) << "\" y2=\""
-              << y << "\" stroke=\"#eeeef2\"/>\n";
-            s << "<text x=\"" << 4 << "\" y=\"" << (y - 2) << "\" fill=\"#8a8a90\">"
-              << db << " dB</text>\n";
-        }
-    }
-    // phase horizontal grid
-    {
-        int step = 45;
-        int deg = int(std::ceil(ph_lo / step)) * step;
-        for (; deg <= ph_hi; deg += step) {
-            double y = Yp(deg);
-            s << "<line x1=\"" << mL << "\" y1=\"" << y << "\" x2=\"" << (W - mR) << "\" y2=\""
-              << y << "\" stroke=\"#eeeef2\"/>\n";
-            s << "<text x=\"" << 4 << "\" y=\"" << (y - 2) << "\" fill=\"#8a8a90\">"
-              << deg << "\u00b0</text>\n";
-        }
-    }
-    s << "<polyline fill=\"none\" stroke=\"#c82828\" stroke-width=\"1.6\" points=\"";
-    for (size_t i = 0; i < f.size(); ++i)
-        if (std::isfinite(mag[i])) s << X(f[i]) << "," << Ym(mag[i]) << " ";
-    s << "\"/>\n";
-    s << "<polyline fill=\"none\" stroke=\"#285ac8\" stroke-width=\"1.6\" points=\"";
-    for (size_t i = 0; i < f.size(); ++i)
-        if (std::isfinite(ph[i])) s << X(f[i]) << "," << Yp(ph[i]) << " ";
-    s << "\"/>\n";
-    s << "<text x=\"" << (mL + 6) << "\" y=\"" << (mT + 16) << "\" fill=\"#c82828\">Magnitude (dB)</text>\n";
-    s << "<text x=\"" << (mL + 6) << "\" y=\"" << (mT + Hh + gap + 16) << "\" fill=\"#285ac8\">Phase (deg)</text>\n";
-    s << "</g></svg>\n";
-
-    std::ofstream o(path, std::ios::binary);
-    if (!o) return false;
-    o << s.str();
-    return bool(o);
-}
-
-bool BodeCanvas::save_png(const std::string& path) const {
-    wxSize sz = GetClientSize();
-    if (sz.x < 50 || sz.y < 50) sz = wxSize(900, 640);
-    wxBitmap bmp(sz.x, sz.y, 24);
-    {
-        wxMemoryDC dc(bmp);
-        dc.SetBackground(wxBrush(*wxWHITE));
-        dc.Clear();
-        dc.SetBrush(*wxTRANSPARENT_BRUSH); // frame rectangles must not fill
-        switch (mode_) {
-            case PlotMode::Bode: paint_bode(dc, sz); break;
-            case PlotMode::Nyquist: paint_nyquist(dc, sz); break;
-            case PlotMode::Nichols: paint_nichols(dc, sz); break;
-            case PlotMode::Noise: paint_noise(dc, sz); break;
-        }
-    }
-    wxImage img = bmp.ConvertToImage();
-    return img.SaveFile(wxString::FromUTF8(path), wxBITMAP_TYPE_PNG);
 }
 
 std::string BodeCanvas::escape_xml(std::string s) {
@@ -1113,8 +983,8 @@ BodePanel::BodePanel(wxWindow* parent) : wxPanel(parent) {
     mode->Append("Nichols");
     mode->Append("Noise");
     mode->SetSelection(0);
-    auto* svg = new wxButton(this, wxID_ANY, "Save HTML...");
-    auto* png = new wxButton(this, wxID_ANY, "Save Python...");
+    auto* html_btn = new wxButton(this, wxID_ANY, "Save HTML...");
+    auto* py_btn = new wxButton(this, wxID_ANY, "Save Python...");
     auto* csv = new wxButton(this, wxID_ANY, "Save CSV...");
     auto_box_ = new wxCheckBox(this, wxID_ANY, "Auto scale");
     auto_box_->SetValue(true);
@@ -1148,8 +1018,8 @@ BodePanel::BodePanel(wxWindow* parent) : wxPanel(parent) {
     bar->Add(new wxStaticText(this, wxID_ANY, ".."), 0,
              wxALIGN_CENTER_VERTICAL | wxRIGHT, 2);
     bar->Add(ymax_, 0, wxRIGHT, 8);
-    bar->Add(svg, 0, wxRIGHT, 6);
-    bar->Add(png, 0, wxRIGHT, 6);
+    bar->Add(html_btn, 0, wxRIGHT, 6);
+    bar->Add(py_btn, 0, wxRIGHT, 6);
     bar->Add(csv, 0, 0);
     root->Add(bar, 0, wxEXPAND | wxALL, 4);
 
@@ -1189,7 +1059,7 @@ BodePanel::BodePanel(wxWindow* parent) : wxPanel(parent) {
     ymin_->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent&) { apply_axis(); });
     ymax_->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent&) { apply_axis(); });
 
-    svg->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+    html_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         wxFileDialog dlg(this, "Save plot page", "", "plot.html",
                          "HTML (*.html)|*.html", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
         if (dlg.ShowModal() == wxID_OK &&
@@ -1197,7 +1067,7 @@ BodePanel::BodePanel(wxWindow* parent) : wxPanel(parent) {
             wxMessageBox("Could not write the HTML file.", "Save failed",
                          wxICON_ERROR, this);
     });
-    png->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+    py_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         wxFileDialog dlg(this, "Save Python script", "", "plot.py",
                          "Python (*.py)|*.py", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
         if (dlg.ShowModal() == wxID_OK &&
@@ -1261,21 +1131,6 @@ void BodePanel::set_title(const std::string& t) {
     plot_->set_title(t);
 }
 
-void BodePanel::sync_axis_controls() {
-    // Reflect the plot's current range back into the text fields (so an
-    // auto-scaled plot shows the bounds the user can then edit).
-    if (!plot_) return;
-    auto fmt = [](double v) {
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), "%g", v);
-        return wxString(buf);
-    };
-    if (xmin_) xmin_->ChangeValue(fmt(plot_->x_lo()));
-    if (xmax_) xmax_->ChangeValue(fmt(plot_->x_hi()));
-    if (ymin_) ymin_->ChangeValue(fmt(plot_->y_lo()));
-    if (ymax_) ymax_->ChangeValue(fmt(plot_->y_hi()));
-}
-
 // ---------------------------------------------------------------------------
 // Plotly figure: one spec feeds the live view, the HTML export and the
 // plotly.py export, so all three are always the same picture.
@@ -1292,6 +1147,7 @@ BodeCanvas::PlotSpec BodeCanvas::plot_spec() const {
     f.resize(n);
     mag.resize(n);
     ph.resize(n);
+    spec.has_data = n > 0;
 
     auto esc = [](std::string s) {
         std::string o;
@@ -1421,7 +1277,6 @@ BodeCanvas::PlotSpec BodeCanvas::plot_spec() const {
     // Bode / noise: log-x, magnitude (and phase for Bode) on stacked axes.
     bool noise = (mode_ == PlotMode::Noise);
     std::string mag_name = noise ? "S(f)" : "|H|";
-    std::string mag_unit = noise ? "" : " [dB]";
     if (noise) {
         spec.traces_js = "var traces = [{x:" + js_arr(f) + ",y:" + js_arr(mag) +
                          ",mode:'lines',type:'scatter',name:'S',"
@@ -1482,12 +1337,21 @@ void BodeCanvas::render_plot() {
     page += "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>";
     page += "html,body{margin:0;padding:0;height:100%;background:#fff;"
             "font-family:'Segoe UI',sans-serif;} #plot{width:100%;height:100vh;}"
+            ".empty{padding:24px;color:#6b7284;font-size:14px;}"
             "</style><script src=\"plotly-basic.min.js\"></script></head>";
-    page += "<body><div id=\"plot\"></div><script>";
-    page += spec.traces_js;
-    page += spec.layout_js;
-    page += "Plotly.newPlot('plot',traces,layout,{responsive:true,"
-            "displaylogo:false});</script></body></html>";
+    if (spec.has_data) {
+        page += "<body><div id=\"plot\"></div><script>";
+        page += spec.traces_js;
+        page += spec.layout_js;
+        page += "Plotly.newPlot('plot',traces,layout,{responsive:true,"
+                "displaylogo:false});</script></body></html>";
+    } else {
+        // Never hand Plotly an empty trace list: an invalid/DC analysis used
+        // to leave the web view in a state where the next valid page would
+        // not draw. A plain message is also the honest answer.
+        page += "<body><p class=\"empty\">This analysis has no frequency "
+                "response to plot.</p></body></html>";
+    }
     wxString url;
     const wxString js = plotly_file();
     if (!js.empty() && stage_plot_page(js, page, url)) {

@@ -51,16 +51,16 @@ bool symbol_for(const std::string& name, std::string& out) {
         {"neq", "&ne;"},        {"ne", "&ne;"},        {"approx", "&asymp;"},
         {"infty", "&infin;"},   {"pi", "&pi;"},        {"alpha", "&alpha;"},
         {"beta", "&beta;"},     {"gamma", "&gamma;"},  {"delta", "&delta;"},
-        {"epsilon", "&epsilon;"}, {"mu", "&mu;"},      {"omega", "&omega;"},
-        {"tau", "&tau;"},       {"phi", "&phi;"},      {"rho", "&rho;"},
-        {"sigma", "&sigma;"},   {"omega", "&omega;"},  {"Omega", "&Omega;"},
-        {"Delta", "&Delta;"},   {"Gamma", "&Gamma;"},  {"Sigma", "&Sigma;"},
-        {"Phi", "&Phi;"},       {"Theta", "&Theta;"},  {"lambda", "&lambda;"},
+        {"mu", "&mu;"},         {"omega", "&omega;"},  {"tau", "&tau;"},
+        {"phi", "&phi;"},       {"rho", "&rho;"},      {"sigma", "&sigma;"},
+        {"Omega", "&Omega;"},   {"Delta", "&Delta;"},  {"Gamma", "&Gamma;"},
+        {"Sigma", "&Sigma;"},   {"Phi", "&Phi;"},       {"Theta", "&Theta;"},
+        {"lambda", "&lambda;"},
         {"to", "&rarr;"},       {"rightarrow", "&rarr;"},
         {"leftarrow", "&larr;"},{"cdots", "&middot;&middot;&middot;"},
         {"ldots", "&#8230;"},
         {"circ", "&deg;"},      {"degree", "&deg;"},
-        {"infty", "&infin;"},   {"partial", "&part;"},  {"angle", "&ang;"},
+        {"partial", "&part;"},  {"angle", "&ang;"},
         // math operators: typeset upright, with a normal font
         {"atan", "atan"},       {"arctan", "arctan"},   {"tan", "tan"},
         {"sin", "sin"},         {"cos", "cos"},         {"tanh", "tanh"},
@@ -316,13 +316,8 @@ std::string latex_normalize(const std::string& latex) {
                 ++j;
             out.append(latex, i, j - i);
             i = j;
-            if (i < latex.size() && latex[i] != '\\' &&
-                !std::isalpha((unsigned char)latex[i]) &&
-                latex[i] != '{' && latex[i] != '}' &&
-                latex[i] != '_' && latex[i] != '^') {
-                // \left( and friends: the delimiter is a separate token and
-                // must not be swallowed by anything. Just let it fall through.
-            }
+            // \left( and friends: the delimiter is a separate token that
+            // falls through to the main loop untouched.
             continue;
         }
         if (c == '{') {

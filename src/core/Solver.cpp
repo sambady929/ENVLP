@@ -356,13 +356,13 @@ DcSolution solve_dc(const Circuit& c, const TechParams& tech) {
                 if (GiNaC::is_a<GiNaC::numeric>(ev))
                     od = GiNaC::ex_to<GiNaC::numeric>(ev).to_double();
                 out.params.set("Vdsat_" + cc.ref, od, UnitClass::Volt);
-                // Report the actual solved current gm*Vdsat/2: for a
-                // current-driven device (a mirror leg) the KCL value collapses
-                // to the input current (I1), just as in the square-law mode.
-                out.id[cc.ref] = (xval * gm / 2).normal();
-            } else {
-                out.id[cc.ref] = (xval * gm / 2).normal();
             }
+            // Report the actual solved current gm*Vdsat/2: for a
+            // current-driven device (a mirror leg) the KCL value collapses
+            // to the input current (I1), just as in the square-law mode.
+            // (Both DC modes report the same quantity here; the old if/else
+            // duplicated this line in both branches.)
+            out.id[cc.ref] = (xval * gm / 2).normal();
         }
     }
 

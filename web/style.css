@@ -269,6 +269,15 @@ dialog.help::backdrop { background: rgba(31, 36, 48, .38); }
 .help-head h2 { font-size: 15px; margin: 0; }
 .help-head .spacer { flex: 1 1 auto; }
 .help section { padding: 4px 16px 12px; }
+/* Help dialog tabs */
+.htabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--border); }
+.htabs button { font-size: 12px; padding: 6px 12px; cursor: pointer; color: var(--dim);
+  background: none; border: 1px solid transparent; border-bottom: none;
+  border-radius: 6px 6px 0 0; }
+.htabs button:hover { color: var(--text); background: var(--muted); }
+.htabs button.on { color: var(--text); font-weight: 600; background: var(--surface);
+  border-color: var(--border); }
+.help > section.htab[hidden] { display: none; }
 .help h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
   color: #8890a0; margin: 14px 0 6px; }
 .help ol { margin: 0; padding-left: 20px; }

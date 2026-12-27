@@ -19,6 +19,10 @@ namespace envlp {
 class MathPanel : public wxPanel {
 public:
     explicit MathPanel(wxWindow* parent);
+    // Stopping the load before destruction: tearing a WebView2 down
+    // mid-navigation is a reliable way to take the process down (the same
+    // guard BodeCanvas applies to its view).
+    ~MathPanel() override;
 
     // Show one LaTeX expression (may contain newlines for several lines).
     void set_latex(const std::string& latex);
@@ -38,7 +42,6 @@ private:
     wxWebView* view_ = nullptr;
     std::string latex_;
     std::string latex_report_;
-    bool ready_ = false;
     // True when the Chromium (Edge) backend and the MathJax bundle are both
     // available, i.e. the tab can really typeset. Otherwise the built-in
     // subset renderer is used.

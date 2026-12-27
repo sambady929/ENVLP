@@ -1,7 +1,7 @@
 #include "AnalysisPanel.h"
+#include "Style.h"
 #include "Theme.h"
 #include "core/Eng.h"
-#include "core/SpiceModel.h"
 
 #include <wx/checkbox.h>
 #include <wx/choice.h>
@@ -156,8 +156,7 @@ void AnalysisPanel::build_dc_settings(wxWindow* box, wxSizer* s, AnalysisCard& c
 
 // Modal "DC analysis options" dialog. The fields shown depend on the mode
 // selected on the card: the supply rail is always present; Vth applies to the
-// symbolic modes; uCox to the square-law mode; the SPICE model source to the
-// numeric mode.
+// gm/Id mode; uCox to the square-law mode.
 void AnalysisPanel::open_dc_options() {
     if (!doc_) return;
     syms::TechParams& tech = doc_->tech;
@@ -214,6 +213,7 @@ void AnalysisPanel::open_dc_options() {
     buttons->AddButton(new wxButton(&dlg, wxID_CANCEL));
     buttons->Realize();
     top->Add(buttons, 0, wxALIGN_RIGHT | wxALL, 10);
+    style::polish(&dlg);
     dlg.SetSizerAndFit(top);
 
     if (dlg.ShowModal() != wxID_OK) return;
@@ -247,6 +247,7 @@ void AnalysisPanel::refresh(Document* doc) {
 
     if (auto* old = GetSizer()) old->Clear(true);
     auto* root = new wxBoxSizer(wxVERTICAL);
+    style::polish(this);
     SetSizer(root, true);
 
     auto* header = new wxStaticText(this, wxID_ANY, "Analysis steps");

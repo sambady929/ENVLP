@@ -53,11 +53,6 @@ void ResultsPanel::set_text(const std::string& utf8) {
 
 void ResultsPanel::set_latex(const std::string& latex) { latex_ = latex; }
 
-void ResultsPanel::append(const std::string& utf8) {
-    text_->AppendText(wxString::FromUTF8(utf8));
-    text_->SetInsertionPointEnd();
-}
-
 void ResultsPanel::clear() {
     text_->Clear();
     latex_.clear();

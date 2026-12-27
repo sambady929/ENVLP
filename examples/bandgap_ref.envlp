@@ -1,0 +1,131 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bandgap reference, mirror-free. PTAT pair Q1/Q2 (IS ratio N=8) shares a
+     base biased by Rb; Q2's emitter resistor RE senses delta-Vbe =
+     VT*ln(N*I1/I2) = I*RE, and Q2's collector carries that same current
+     through R2 from the rail: V(c2) = VDD - I*R2. Two unity VCVS sum it
+     with Vbe(Q1): E0 inverts (VDD - V(c2)) = I*R2, E2 adds Vbe(Q1) ->
+     V(vref) = Vbe + K*delta-Vbe with K = R2/RE free. Vref ~ 1.17 V at
+     300 K. The same circuit's gm(Q2) = Ic2/VT = ln(N*I1/I2)/RE is the
+     constant-gm reference check (resistor and ratio only, no VT).
+     Tested by test_dc_bandgap_reference in tests/test_core.cpp. -->
+<envlp version="2">
+  <netlist>
+    <tech dc-mode="1" vdd="5" vthn="0.6" vthp="0.6" is="1e-16" uncox="0.0002" upcox="0.0001" assume-saturation="true" include-clm="false"/>
+    <request input="VDD" output="V(vref)" f0="1" f-stop="1e9" sweep="0" points="10" prune="true" parallel="true" approx="true"/>
+    <components>
+      <component id="VDD" kind="VDD" value="" size-db="0">
+        <pin name="VDD" net="vdd"/>
+        <source dc="5" ac="1"/>
+      </component>
+      <component id="Rb" kind="R" value="100k" size-db="0">
+        <pin name="a" net="vdd"/>
+        <pin name="b" net="a"/>
+      </component>
+      <component id="Q1" kind="NPN" value="" size-db="0">
+        <pin name="C" net="vdd"/>
+        <pin name="B" net="a"/>
+        <pin name="E" net="0"/>
+      </component>
+      <component id="Q2" kind="NPN" value="" size-db="0">
+        <pin name="C" net="c2"/>
+        <pin name="B" net="a"/>
+        <pin name="E" net="e2"/>
+        <parameter name="IS" enabled="true" value="8e-15" db="0" show="false"/>
+      </component>
+      <component id="RE" kind="R" value="1k" size-db="0">
+        <pin name="a" net="e2"/>
+        <pin name="b" net="0"/>
+      </component>
+      <component id="R2" kind="R" value="3k" size-db="0">
+        <pin name="a" net="c2"/>
+        <pin name="b" net="vdd"/>
+      </component>
+      <component id="E0" kind="E" value="-1" size-db="0">
+        <pin name="out+" net="inv"/>
+        <pin name="out-" net="0"/>
+        <pin name="ctrl+" net="vdd"/>
+        <pin name="ctrl-" net="c2"/>
+      </component>
+      <component id="E2" kind="E" value="1" size-db="0">
+        <pin name="out+" net="vref"/>
+        <pin name="out-" net="0"/>
+        <pin name="ctrl+" net="a"/>
+        <pin name="ctrl-" net="inv"/>
+      </component>
+      <component id="GND1" kind="GND" value="" size-db="0">
+        <pin name="GND" net="0"/>
+      </component>
+    </components>
+    <analyses>
+      <analysis kind="DC operating point" input="VDD" output="V(vref)" probe="" f-start="1" f-stop="1e+09" sweep="0" points="10" prune="true" parallel="true" enabled="true" approx="true" title="DC operating point"/>
+    </analyses>
+  </netlist>
+  <schematic>
+    <placements>
+      <placement ref="VDD" x="100" y="80" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="Rb" x="100" y="180" rot="90" flip-h="false" flip-v="false"/>
+      <placement ref="Q1" x="220" y="220" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="Q2" x="340" y="260" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="RE" x="340" y="360" rot="90" flip-h="false" flip-v="false"/>
+      <placement ref="R2" x="460" y="140" rot="90" flip-h="false" flip-v="false"/>
+      <placement ref="E0" x="560" y="300" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="E2" x="560" y="160" rot="0" flip-h="false" flip-v="false"/>
+      <placement ref="GND1" x="340" y="440" rot="0" flip-h="false" flip-v="false"/>
+    </placements>
+    <wires>
+      <wire id="w1" net="vdd">
+        <start ref="VDD" pin="VDD"/>
+        <end ref="Rb" pin="a"/>
+      </wire>
+      <wire id="w2" net="vdd">
+        <start ref="Rb" pin="a"/>
+        <end ref="Q1" pin="C"/>
+      </wire>
+      <wire id="w3" net="vdd">
+        <start ref="Q1" pin="C"/>
+        <end ref="R2" pin="b"/>
+      </wire>
+      <wire id="w4" net="a">
+        <start ref="Rb" pin="b"/>
+        <end ref="Q1" pin="B"/>
+      </wire>
+      <wire id="w5" net="a">
+        <start ref="Q1" pin="B"/>
+        <end ref="Q2" pin="B"/>
+      </wire>
+      <wire id="w6" net="c2">
+        <start ref="Q2" pin="C"/>
+        <end ref="R2" pin="a"/>
+      </wire>
+      <wire id="w7" net="e2">
+        <start ref="Q2" pin="E"/>
+        <end ref="RE" pin="a"/>
+      </wire>
+      <wire id="w8" net="0">
+        <start ref="RE" pin="b"/>
+        <end ref="GND1" pin="GND"/>
+      </wire>
+      <wire id="w9" net="0">
+        <start ref="GND1" pin="GND"/>
+        <end ref="E0" pin="out-"/>
+      </wire>
+      <wire id="w10" net="0">
+        <start ref="E0" pin="out-"/>
+        <end ref="E2" pin="out-"/>
+      </wire>
+      <wire id="w11" net="0">
+        <start ref="Q1" pin="E"/>
+        <end ref="RE" pin="b"/>
+      </wire>
+      <wire id="w12" net="inv">
+        <start ref="E0" pin="out+"/>
+        <end ref="E2" pin="ctrl-"/>
+      </wire>
+    </wires>
+    <labels>
+      <label net="vref" text="vref" x="640" y="150" font-size="9" rotation="0"/>
+      <label net="a" text="a" x="160" y="210" font-size="9" rotation="0"/>
+      <label net="c2" text="c2" x="400" y="200" font-size="9" rotation="0"/>
+    </labels>
+  </schematic>
+</envlp>

@@ -140,6 +140,38 @@ private:
     // labels anchored on a moved vertex) accordingly.
     int drag_wire_ = -1;
     std::vector<Pt> drag_wire_pts_backup_;
+    // Vertex drag (Virtuoso-style corner grab): the index of the grabbed
+    // vertex within drag_wire_'s backup. The bend moves in 2D while its
+    // neighbours stretch; a pin-bound vertex is never grabbed (the pin stays
+    // where it is).
+    int drag_wire_vertex_ = -1;
+    // Group drag: wires that travel with the selected components (marquee +
+    // drag moves the whole selected chunk, wires included -- the web editor's
+    // move_wire(move_pins) semantics). `backup` is the wire's geometry when
+    // the drag began; the drag re-places it absolutely every motion event.
+    struct DragGroupWire {
+        int idx = -1;
+        std::vector<Pt> backup;
+    };
+    std::vector<DragGroupWire> drag_group_;
+    // Carry list: geometry of OTHER wires / labels that coincided with a
+    // vertex moved by the current drag. Every motion event re-places them at
+    // old + delta (absolute), so tributaries track the drag for its whole
+    // length -- the old map-based carry only matched on the first event and
+    // then froze while the dragged wire kept moving.
+    struct DragCarry {
+        enum Kind { WireVert, LabelPt } kind = WireVert;
+        int index = -1;   // wire or label index
+        int vertex = -1;  // vertex index within the wire (WireVert only)
+        Pt old{0, 0};     // original vertex / anchor position
+        Pt old_pt{0, 0};  // original text position (LabelPt only)
+    };
+    std::vector<DragCarry> drag_carry_;
+    // One undo snapshot per drag gesture, pushed lazily on the first real
+    // change -- a click that never moves anything must not push an empty
+    // step, and a long drag must not push one per mouse event.
+    bool drag_undo_pushed_ = false;
+    bool drag_changed_ = false; // the current drag actually moved something
     int drag_label_ = -1;
     Pt drag_label_pt_backup_;
     Pt drag_label_anchor_backup_;
@@ -216,9 +248,39 @@ private:
     std::vector<Pt> junction_pts() const;
 
     // Move `ref` to a new origin, carrying any wire endpoints that were
-    // attached to its pins along with it.
+    // attached to its pins along with it. The re-route (sync_wire_endpoints)
+    // is done by the caller, once per motion event, after every component of
+    // a group drag has moved.
     void move_component(const std::string& ref, double nx, double ny);
     void collapse_collinear(std::vector<Pt>& pts);
+
+    // --- drag helpers (Virtuoso-style wire editing) ------------------------
+    // A grabbable wire vertex: any vertex not held by a binding (not a
+    // pin-bound end, not an interior pin point). Returns the wire index and
+    // the vertex index; pin-bound vertices are skipped so the grab never
+    // fights a binding.
+    bool hit_wire_vertex(Pt p, int& wi, int& k) const;
+    // Where the wire tool's next vertex lands: a pin under the cursor wins,
+    // else a point on a nearby wire (magnetic snap, so wiring into the
+    // middle of another wire T-connects exactly where the user clicked),
+    // else the grid point.
+    Pt wiring_cursor_target(Pt p) const;
+    // Start a component+wire group drag from the current selection: the
+    // selected components move, the selected wires translate with them
+    // (pin-bound ends stay on their pins), and geometry of other wires /
+    // labels that shares a moved vertex is recorded for the carry.
+    void begin_group_drag(const Pt& at);
+    // Record the other wires' vertices / label anchors that coincide with
+    // `olds` (the positions a drag is about to move), excluding the wires in
+    // `exclude`.
+    void build_drag_carry(const std::set<int>& exclude,
+                          const std::vector<Pt>& olds);
+    // Re-place every carried vertex / label at old + (dx, dy), absolutely.
+    void apply_drag_carry(double dx, double dy);
+    // Push the single undo snapshot of the current drag gesture, at most once.
+    void push_drag_undo();
+    // True if `wi` is part of the current selection (any "#wireN[:seg]" form).
+    bool wire_in_selection(int wi) const;
 
     void notify_doc();
     void notify_sel();

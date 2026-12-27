@@ -261,18 +261,24 @@ int branch_count(Kind k) {
         case Kind::AMP:
         case Kind::GM:
         case Kind::NULLOR:
-        case Kind::T:
-        case Kind::FDOPAMP:
         case Kind::CCCS:
-        case Kind::CCVS:
+        case Kind::FDOPAMP:
         case Kind::BSUM:
         case Kind::BMUL: return 1;
+        // Two branch unknowns, matching branch_suffixes -- the count must
+        // agree with the suffix list or the allocation and the API disagree:
+        // T carries one branch per winding ("p","n"); a CCVS needs one
+        // branch to short the input port (the control current) and a second
+        // floating branch for the output.
+        case Kind::T:
+        case Kind::CCVS: return 2;
         default: return 0;
     }
 }
 
 std::vector<std::string> branch_suffixes(Kind k) {
-    if (k == Kind::T || k == Kind::FDOPAMP) return {"p", "n"};
+    if (k == Kind::T) return {"p", "n"};
+    if (k == Kind::CCVS) return {"s", "o"};
     return {""};
 }
 
@@ -370,6 +376,10 @@ const std::vector<ParamDef>& param_defs(Kind k) {
         {"rpi", "2.5k", true, true, "Ohm",
          "base-emitter input resistance (= beta/gm)"},
         {"ro", "50k", true, true, "Ohm", "output resistance (Early effect)"},
+        {"IS", "1e-15", true, true, "Plain",
+         "transport saturation current: Vbe = VT*ln(Ic/Is) (large-signal DC)"},
+        {"BF", "100", true, true, "Plain",
+         "forward current gain: Ib = Ic/BF"},
         {"Cpi", "10p", true, false, "F", "base-emitter capacitance"},
         {"Cmu", "1p", true, false, "F", "base-collector (Miller) capacitance"},
         {"fcn", "1k", true, true, "Hz",

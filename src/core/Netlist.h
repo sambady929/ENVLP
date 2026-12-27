@@ -63,7 +63,8 @@ bool kind_from_token(const std::string& t, Kind& out);
 int pin_count(Kind k);
 std::vector<std::string> pin_names(Kind k);
 
-// Branch-current unknowns (KVL rows). FDOPAMP and T own two each.
+// Branch-current unknowns (KVL rows). T (one per winding) and CCVS (input
+// short + floating output) own two each; every other branching kind owns one.
 int branch_count(Kind k);
 std::vector<std::string> branch_suffixes(Kind k); // {""}, {"p","n"}, ...
 std::string branch_key(const std::string& ref, const std::string& suffix);

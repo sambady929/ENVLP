@@ -87,6 +87,7 @@ cp "$ROOT/resources/mathjax/tex-svg.js"            "$WEB/mathjax/"
 cp "$ROOT/resources/plotly/plotly-basic.min.js"   "$WEB/plotly/"
 cp "$ROOT"/examples/*.scx                         "$WEB/examples/"
 cp "$ROOT"/examples/*.envlp                       "$WEB/examples/"
+cp "$ROOT"/examples/*.lib                         "$WEB/examples/" 2>/dev/null || true
 ( cd "$WEB/examples" && ls *.scx *.envlp | sed 's/^/"/;s/$/"/' | paste -sd, - \
     | sed 's/^/[/;s/$/]/' > index.json )
 # The stub module + its canned result are only for exercising the page before

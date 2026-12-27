@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <set>
 #include <sstream>
+#include <string>
 
 namespace syms {
 
@@ -407,6 +409,20 @@ std::vector<Candidate> build_tau_candidates(const ParamTable& pt) {
 // become second-order factors (1 + s/(Q*w) + s^2/w^2). The reconstruction is
 // verified numerically before the factors are accepted, so a failure leaves
 // the exact polynomial untouched.
+//
+// Reconstructed coefficients are rounded to six significant figures on the
+// way into the display form: the factors are rebuilt from double-precision
+// roots, and carrying the full 17-digit binary representation into the
+// headline expression ("5.6319999999999984185E-8") is exactly the entropy
+// this project exists to remove. The verification above compares the
+// *unrounded* polynomial, so this only cleans what the user reads.
+static ex numeric_coeff(double v) {
+    if (!std::isfinite(v) || v == 0.0) return GiNaC::numeric(v);
+    const double mag = std::floor(std::log10(std::fabs(v)));
+    const double scale = std::pow(10.0, 5.0 - mag);
+    return GiNaC::numeric(std::round(v * scale) / scale);
+}
+
 bool approx_factor(ex& poly, ParamTable& pt, const ex& s,
                    const std::vector<Candidate>& cands,
                    std::vector<Factor>& factors, bool& any_numeric) {
@@ -456,7 +472,12 @@ bool approx_factor(ex& poly, ParamTable& pt, const ex& s,
         used[i] = 1;
         double re = roots[i].real(), im = roots[i].imag();
         double wn = std::hypot(re, im);
-        double q = (im > 0.0) ? wn / (2.0 * im) : 1e30;
+        // For poles re ± j*im the normalized quadratic factor is
+        // 1 - (2*re/wn^2)*s + s^2/wn^2, i.e. Q = wn/(2*|re|). (wn/(2*im)
+        // holds only at Q = 0.707; using the imaginary part made the
+        // numeric verification below reject every complex-root polynomial,
+        // silently killing the documented second-order factorization.)
+        double q = wn / (2.0 * std::fabs(re));
         if (!(wn > 0.0) || !std::isfinite(q)) return false;
         nf.push_back({true, 1.0 / (q * wn), 1.0 / (wn * wn)});
     }
@@ -498,7 +519,7 @@ bool approx_factor(ex& poly, ParamTable& pt, const ex& s,
     };
     // the residual constant term (1 when the polynomial was normalized)
     if (std::fabs(lead_const - 1.0) > 1e-12) {
-        ex cf = GiNaC::numeric(lead_const);
+        ex cf = numeric_coeff(lead_const);
         factors.push_back({cf, pretty(cf), false});
     }
     for (const auto& f : nf) {
@@ -509,11 +530,11 @@ bool approx_factor(ex& poly, ParamTable& pt, const ex& s,
             if (c) {
                 fe = ex(1) + s * c->expr;
             } else {
-                fe = ex(1) + s * GiNaC::numeric(tau);
+                fe = ex(1) + s * numeric_coeff(tau);
             }
         } else {
-            fe = ex(1) + s * GiNaC::numeric(f.a) + GiNaC::pow(s, 2) *
-                 GiNaC::numeric(f.b);
+            fe = ex(1) + s * numeric_coeff(f.a) +
+                 GiNaC::pow(s, 2) * numeric_coeff(f.b);
         }
         factors.push_back({fe, pretty_in_s(fe, s), false});
     }
@@ -702,7 +723,10 @@ void roots_from_factors(const std::vector<Factor>& factors, ParamTable& pt,
                     r.real = false;
                     r.omega = std::abs(z);
                     r.f_hz = r.omega / (2.0 * M_PI);
-                    r.q = std::abs(z) / (2.0 * std::abs(z.imag()));
+                    // Q = wn/(2*|re|) for poles re ± j*im -- the same
+                    // relation the factoring above uses. (Dividing by the
+                    // imaginary part is only correct at Q = 0.707.)
+                    r.q = std::abs(z) / (2.0 * std::abs(z.real()));
                 }
                 out.push_back(r);
             }
@@ -1383,6 +1407,43 @@ std::string poly_in_s_latex(const ex& e, const ex& s) {
 // GiNaC's own print_latex; we only special-case the plain product / sum
 // nodes. A `mul` that contains a negative-power factor (a ratio) is left to
 // print_latex so it renders as \frac{..}{..} rather than a\cdot b^{-1}.
+// LaTeX for one numeric value, with the same digit discipline as Print.cpp's
+// fmt_number: exact integers stay exact, small exact rationals print as
+// \frac, and everything else (double-constructed values -- coefficients
+// rebuilt from numeric roots -- and floating point) prints with six
+// significant digits. GiNaC's own print_latex would print the full exact
+// binary rational of a double-derived value ("5.631999999999999742 \cdot
+// 10^{-8}"), which is exactly the noise this project exists to remove.
+static std::string latex_num(const numeric& n) {
+    if (n.is_integer()) {
+        std::ostringstream os;
+        os << n;
+        return os.str();
+    }
+    if (n.is_rational() && !n.is_integer()) {
+        std::ostringstream on, od;
+        on << n.numer();
+        od << n.denom();
+        const std::string ns = on.str(), ds = od.str();
+        if (ns.size() <= 7 && ds.size() <= 7)
+            return "\\frac{" + ns + "}{" + ds + "}";
+    }
+    double d = n.to_double();
+    char buf[64];
+    if (d == std::floor(d) && std::fabs(d) < 1e15) {
+        std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(d));
+        return buf;
+    }
+    std::snprintf(buf, sizeof(buf), "%.6g", d);
+    std::string g = buf;
+    const size_t ep = g.find_first_of("eE");
+    if (ep == std::string::npos) return g;
+    const std::string mant = g.substr(0, ep);
+    const long e = std::stol(g.substr(ep + 1));
+    if (e == 0) return g;
+    return mant + "\\cdot 10^{" + std::to_string(e) + "}";
+}
+
 std::string to_latex_cdot(const ex& e) {
     if (is_a<GiNaC::mul>(e)) {
         // Merge square roots into one: GiNaC splits a radical of a
@@ -1404,13 +1465,28 @@ std::string to_latex_cdot(const ex& e) {
             }
             if (all_sqrt && (!numrad.is_equal(ex(1)) ||
                              !denrad.is_equal(ex(1)))) {
-                ex merged = (numpart * numpart * numrad / denrad).normal();
+                // Keep a negative numeric factor as a leading sign: folding
+                // it into the radicand as a square would flip the sign.
+                bool neg = false;
+                ex nabs = numpart;
+                if (is_a<numeric>(numpart) &&
+                    GiNaC::ex_to<numeric>(numpart).to_double() < 0.0) {
+                    neg = true;
+                    nabs = -numpart;
+                }
+                ex merged = (nabs * nabs * numrad / denrad).normal();
                 ex outside, inside;
                 split_radical(merged, outside, inside);
-                if (inside.is_equal(ex(1))) return to_latex_cdot(outside);
-                std::string root = "\\sqrt{" + to_latex_cdot(inside) + "}";
-                if (outside.is_equal(ex(1))) return root;
-                return to_latex_cdot(outside) + "\\cdot " + root;
+                std::string root;
+                if (inside.is_equal(ex(1))) {
+                    root = to_latex_cdot(outside);
+                } else {
+                    root = "\\sqrt{" + to_latex_cdot(inside) + "}";
+                    if (!outside.is_equal(ex(1)))
+                        root = to_latex_cdot(outside) + "\\cdot " + root;
+                }
+                if (neg) root = "-" + root;
+                return root;
             }
         }
         bool has_denominator = false;
@@ -1524,6 +1600,8 @@ std::string to_latex_cdot(const ex& e) {
         }
         return out;
     }
+    if (is_a<numeric>(e))
+        return latex_num(GiNaC::ex_to<numeric>(e));
     std::ostringstream os;
     e.print(GiNaC::print_latex(os));
     return os.str();
@@ -1931,10 +2009,11 @@ LowEntropy low_entropy(const ex& num, const ex& den, ParamTable& params,
     //    and the constant is never lost.
     if (s_zeros > 0)
         R.num_factors.push_back({GiNaC::pow(s, s_zeros),
-                                 pretty(GiNaC::pow(s, s_zeros)), true});
+                                 pretty_in_s(GiNaC::pow(s, s_zeros), s),
+                                 true});
     if (s_poles > 0) {
         ex of = GiNaC::pow(s, s_poles) * origin_scale;
-        R.den_factors.push_back({of, pretty(of), true});
+        R.den_factors.push_back({of, pretty_in_s(of, s), true});
     }
 
     // 8. factor extraction by time-constant matching (TTC style). The
@@ -1998,13 +2077,21 @@ LowEntropy low_entropy(const ex& num, const ex& den, ParamTable& params,
         // subexpressions (e.g. a PSRR ratio) can still expose a reciprocal
         // parallel form such as (R1+R5)/(R1*R5) -> 1/(R1||R5).
         R.gain = to_parallel(R.gain);
+        // pretty_in_s, not pretty: the final factor text must be ordered by
+        // the power of s, not by whatever order GiNaC's normal()/to_parallel
+        // happened to leave the add's operands in -- that internal order is
+        // implementation-defined and differs between GiNaC builds (the native
+        // and WebAssembly engines printed the same quadratic in different
+        // term orders). pretty_in_s falls back to plain pretty() for s-free
+        // factors, so parallel forms (R1||R5) and origin factors (s*C1) are
+        // unaffected.
         for (auto& f : R.num_factors) {
             f.expr = to_parallel(f.expr);
-            f.text = pretty(f.expr);
+            f.text = pretty_in_s(f.expr, s);
         }
         for (auto& f : R.den_factors) {
             f.expr = to_parallel(f.expr);
-            f.text = pretty(f.expr);
+            f.text = pretty_in_s(f.expr, s);
         }
         // Rebuild the pruned polynomials from the kept factors so text_poly
         // stays consistent with the dropped (factored) text.

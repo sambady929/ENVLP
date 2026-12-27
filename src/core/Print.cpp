@@ -77,9 +77,18 @@ std::string ginac_str(const ex& e) {
 std::string fmt_number(const numeric& n) {
     if (n.is_integer()) return ginac_str(n);
     // Keep an exact rational as a fraction ("4/5", not "0.8"): the low-entropy
-    // reports are meant to stay exact, matching the LaTeX \frac.
+    // reports are meant to stay exact, matching the LaTeX \frac. Only for the
+    // small human-written ones, though: numeric(double) -- coefficients
+    // rebuilt from numeric roots, anything stored from a double -- is an
+    // exact binary fraction with a ~16-digit numerator and denominator.
+    // Printing that as a fraction (or in GiNaC's default scientific form) is
+    // the 60-digit noise this printer exists to remove, so those fall through
+    // to the fixed-width %g below.
     if (n.is_rational() && !n.is_integer()) {
-        return ginac_str(n.numer()) + "/" + ginac_str(n.denom());
+        const std::string ns = ginac_str(n.numer());
+        const std::string ds = ginac_str(n.denom());
+        if (ns.size() <= 7 && ds.size() <= 7)
+            return ns + "/" + ds;
     }
     double d = n.to_double();
     char buf[64];
@@ -132,7 +141,17 @@ std::string p(const ex& e, int prec) {
             }
             if (all_sqrt && (!numrad.is_equal(ex(1)) ||
                              !denrad.is_equal(ex(1)))) {
-                ex merged = (numpart * numpart * numrad / denrad).normal();
+                // A negative numeric factor survives the merge as a leading
+                // sign: folding -2 into the radicand as (-2)^2 = 4 would
+                // silently print +2*sqrt(...).
+                bool neg = false;
+                ex nabs = numpart;
+                if (is_a<numeric>(numpart) &&
+                    GiNaC::ex_to<numeric>(numpart).to_double() < 0.0) {
+                    neg = true;
+                    nabs = -numpart;
+                }
+                ex merged = (nabs * nabs * numrad / denrad).normal();
                 ex outside, inside;
                 split_radical(merged, outside, inside);
                 std::string out;
@@ -142,6 +161,7 @@ std::string p(const ex& e, int prec) {
                     out = "sqrt(" + p(inside, 0) + ")";
                 else
                     out = p(outside, 3) + kDot + "sqrt(" + p(inside, 0) + ")";
+                if (neg) out = "-" + out;
                 if (prec >= 3) out = "(" + out + ")";
                 return out;
             }
@@ -158,7 +178,11 @@ std::string p(const ex& e, int prec) {
                     negative = !negative;
                     n = -n;
                 }
-                if (!n.is_equal(numeric(1))) coeff = ginac_str(n);
+                // fmt_number, not ginac_str: a product's numeric coefficient
+                // is exactly where double-constructed values (numeric roots)
+                // arrive, and GiNaC's stream form prints their full exact
+                // binary rational ("5.631999999999999742E-8").
+                if (!n.is_equal(numeric(1))) coeff = fmt_number(n);
             } else if (is_a<GiNaC::power>(f)) {
                 const ex& xp = f.op(1);
                 if (is_a<numeric>(xp) && GiNaC::ex_to<numeric>(xp).is_negative())
@@ -176,7 +200,7 @@ std::string p(const ex& e, int prec) {
             if (num_str.empty())
                 num_str = fs;
             else
-                num_str += kDot + fs; // factors joined by \cdot
+                num_str += kDot + fs; // factors joined by the dot operator
         }
         if (num_str.empty()) num_str = "1";
 

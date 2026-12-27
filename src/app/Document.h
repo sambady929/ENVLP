@@ -112,6 +112,11 @@ public:
     // XML writer expands these into structured <analysis> elements.
     std::string analysis_cards;
 
+    // Notes from the most recent import (LTspice .asc): parts or directives
+    // that could not be carried over, so nothing is silently dropped. Empty
+    // for formats that import cleanly.
+    std::string import_notes;
+
     // Adds the component and gives it a free reference/placement.
     std::string add(const syms::Component& c, double x, double y);
     void remove(const std::string& ref);

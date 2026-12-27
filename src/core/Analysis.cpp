@@ -372,10 +372,6 @@ bool eet_rec(const Circuit& c, std::vector<EetElem> elems,
         Hinf = groups.atomize(Hinf);
         H1 = groups.atomize(H1);
         H2 = groups.atomize(H2);
-        // Prefer the shorted reference (H0) when it exists and is non-zero,
-        // but a shorted port can make the network singular (e.g. an output
-        // capacitor). Fall back to the open reference; two finite impedance
-        // probes then determine Zn/Zd without needing the singular state.
         // Prefer the open-circuit reference whenever it exists: the
         // short-circuit fit has a different algebraic form. The shorted form
         // is only needed for a zero open-circuit transfer (a series element),
@@ -657,7 +653,7 @@ RawTF raw_tf(const Circuit& c, const std::string& input_ref,
     std::set<std::string> octc_used = used_nodes;
     if (output.size() > 3 && output.front() == 'V' && output.back() == ')')
         octc_used.insert(output.substr(2, output.size() - 3));
-    t.octc = open_circuit_time_constants(c, input_ref, t.params, octc_used);
+    t.octc = open_circuit_time_constants(c, t.params, octc_used);
     return t;
 }
 
@@ -670,7 +666,6 @@ CardResult make_transfer(const RawTF& t, const AnalysisSpec& s,
     PruneOptions o = opts_of(s); // use_parallel is hardcoded on inside
     o.octc = t.octc;
 
-    AnalysisRequest req = req_of(s, "V1", "V(out)");
     // Rebuild an AnalysisResult so the GUI (Bode etc.) can use it directly.
     AnalysisResult res;
     res.input_desc = "source";
@@ -1069,7 +1064,10 @@ static std::string dc_order(const std::string& s) {
         std::string body = (!t.empty() && (t[0] == '+' || t[0] == '-')) ? t.substr(1)
                                                                         : t;
         if (i == 0) {
-            r += body;
+            // Keep the leading term's sign: the pretty-printer may order a
+            // negative term first ("-R1*I1 - R2*I2"), and dropping its '-'
+            // would flip the whole expression.
+            r += (!t.empty() && t[0] == '-') ? "-" + body : body;
         } else if (!t.empty() && t[0] == '-') {
             r += " - " + body;
         } else {
@@ -1394,10 +1392,19 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     // ---- Modes 1 and 2: symbolic operating point ----
     cr.title = "DC operating point (large-signal)";
 
+    // Circuits with BJTs get the numerical rails-inward report below instead
+    // of the symbolic determinant (see the comment there).
+    std::vector<const Component*> bjt_comps;
+    for (const auto& cc : c.comps)
+        if (cc.kind == Kind::NPN || cc.kind == Kind::PNP)
+            bjt_comps.push_back(&cc);
+
     // A recognised current mirror has a short hand derivation. Return it before
     // the symbolic MNA solve: the exact determinant is both unreadable and, for
-    // a four-device cascode, can take far too long in the browser.
-    {
+    // a four-device cascode, can take far too long in the browser. (A circuit
+    // with BJTs goes to the numerical rails-inward report instead -- the hand
+    // derivation knows nothing about them.)
+    if (bjt_comps.empty()) {
         const std::string hand = hd_hand_dc_report(c);
         if (!hand.empty()) {
             cr.report = hand;
@@ -1469,6 +1476,78 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                 : lr;
             return cr;
         }
+    }
+
+    // ---- BJT bias circuits: the numerical operating point, rails inward ----
+    // A bias circuit's symbolic MNA solve is a linearized hybrid-pi around an
+    // operating point nobody has set yet, so its node expressions are both
+    // unreadable and meaningless for biasing. The designer's answer is the
+    // large-signal numerical solve walked inward from the rails: the junction
+    // drops and resistor drops, node by node. Both DC models get it; the
+    // model switch only changes the MOSFET relations around it.
+    if (!bjt_comps.empty()) {
+        MosModel nm, pm;
+        nm.level = 1;
+        nm.vto = s.tech.vthn;
+        nm.kp = s.tech.uncox;
+        pm.level = 1;
+        pm.pmos = true;
+        pm.vto = s.tech.vthp;
+        pm.kp = s.tech.upcox;
+        NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd);
+        if (!nr.ok) {
+            cr.summary = "DC solve failed: " + nr.error;
+            cr.report = cr.summary + "\n";
+            return cr;
+        }
+        // Rail inward: VDD-side nodes first, ground last.
+        std::vector<std::pair<std::string, double>> nodes;
+        for (const auto& nv : nr.node_v)
+            if (nv.first != "0") nodes.push_back(nv);
+        std::sort(nodes.begin(), nodes.end(),
+                  [](const auto& a, const auto& b) {
+                      return a.second > b.second;
+                  });
+        std::ostringstream t, x;
+        t << "DC operating point (large-signal BJT, "
+          << (s.tech.dc_mode == DcMode::SquareLaw ? "square-law MOS models"
+                                                 : "gm/Id MOS models")
+          << ", rails inward)\n";
+        t << "----------------------------------------\n";
+        x << "\\mathrm{DC}\\ \\mathrm{op\\ point}\\ (\\mathrm{BJT}\\ "
+             "\\mathrm{large\\text{-}signal,}\\ \\mathrm{rails}\\ "
+             "\\mathrm{inward})\n";
+        for (const auto& op : nr.bjt) {
+            char b[224];
+            std::snprintf(b, sizeof(b),
+                          "  %s: Vbe=%.5g V  Vce=%.5g V  Ic=%.5g A  Ib=%.4g A"
+                          "  %s\n",
+                          op.ref.c_str(), op.vbe, op.vce, op.ic, op.ib,
+                          op.saturated ? "SATURATED" : "active");
+            t << b;
+            cr.values.push_back({"I(" + op.ref + ")",
+                                 eng::format_si(op.ic, 6) + " A"});
+            cr.values.push_back({"Vbe(" + op.ref + ")",
+                                 eng::format_si(op.vbe, 6) + " V"});
+        }
+        for (const auto& nv : nodes) {
+            char b[160];
+            std::snprintf(b, sizeof(b), "  V(%s) = %.6g V\n", nv.first.c_str(),
+                          nv.second);
+            t << b;
+            cr.values.push_back({"V(" + nv.first + ")",
+                                 eng::format_si(nv.second, 6) + " V"});
+            char xb[160];
+            std::snprintf(xb, sizeof(xb),
+                          "V_{\\mathrm{%s}}=%.6g\\,\\mathrm{V}\n",
+                          nv.first.c_str(), nv.second);
+            x << xb;
+        }
+        cr.report = t.str();
+        cr.text = "DC operating point (BJT large-signal)";
+        cr.summary = cr.text;
+        cr.latex_report = x.str();
+        return cr;
     }
 
     // Mode 2: unless "assume all in saturation" is set, a numerical pre-solve
@@ -1932,7 +2011,6 @@ CardResult analyze_psrr(const Circuit& c, const AnalysisSpec& s) {
     rep += "----------------------------------------\n";
     rep += "PSR  = H(VDD -> out)  = " + psr_p.text + "\n";
     rep += "PSRR = H(Vin -> out) / H(VDD -> out) = " + psrr_p.text + "\n";
-    (void)s_sym;
 
     cr.text = "PSR = " + psr_p.text + " ;  PSRR = " + psrr_p.text;
     cr.latex = "PSRR = " + latex_rhs(psrr_p.latex);
@@ -2670,14 +2748,23 @@ CardResult analyze_loop_gain(const Circuit& c, const AnalysisSpec& s) {
         double f1 = s.sweep.f_stop_hz > f0 ? s.sweep.f_stop_hz : f0 * 1e6;
         const int N = 800;
         // Normalize the rational ONCE (see compute_metrics) -- 800 gcds would
-        // otherwise dominate the loop-gain analysis.
+        // otherwise dominate the loop-gain analysis. The parameter
+        // substitution happens once too (NumericEvaluator): eval_mag_db would
+        // rebuild the whole parameter map at every one of the 800 points.
         ex Hloop = (res.num_raw / res.den_raw);
         if (!GiNaC::is_a<GiNaC::numeric>(Hloop)) Hloop = Hloop.normal();
-        double prev_f = f0, prev_m = eval_mag_db(Hloop, res.params, 2.0 * M_PI * f0);
+        NumericEvaluator He(Hloop, res.params);
+        auto mag_db_of = [](const std::complex<double>& z) {
+            double mg = std::hypot(z.real(), z.imag());
+            return mg > 0.0 ? 20.0 * std::log10(mg)
+                            : -std::numeric_limits<double>::infinity();
+        };
+        double prev_f = f0;
+        double prev_m = mag_db_of(He(2.0 * M_PI * f0));
         for (int i = 1; i <= N; ++i) {
             double t = double(i) / N;
             double f = f0 * std::pow(f1 / f0, t);
-            double m = eval_mag_db(Hloop, res.params, 2.0 * M_PI * f);
+            double m = mag_db_of(He(2.0 * M_PI * f));
             if (std::isfinite(prev_m) && std::isfinite(m) && prev_m > 0.0 &&
                 m <= 0.0) {
                 double frac = (prev_m - 0.0) / (prev_m - m);
@@ -3097,7 +3184,7 @@ CardResult analyze_zout(const Circuit& c, const AnalysisSpec& s) {
 }
 
 // ---------------------------------------------------------------------------
-// Noise: output- and input-referred noise over the sweep band.
+// Noise: output-referred noise over the sweep band.
 //
 // Every noisy element is modelled as a current source between its physical
 // terminals (thermal 4kT/R for resistors, 4kT*(2/3)*gm + 1/f for MOSFETs,
@@ -3108,9 +3195,15 @@ CardResult analyze_zout(const Circuit& c, const AnalysisSpec& s) {
 //   i_n^2(f) = i_th^2 * (1 + fcn/f)
 // so `fcn` is the 1/f corner frequency where flicker equals thermal.
 //
-// Input referral: with a voltage-source excitation the result is V/sqrt(Hz);
-// with a current-source excitation it is A/sqrt(Hz) (input-referred current
-// noise). The integrated (rms) noise over the sweep band is also reported.
+// The report leads with the output density as a sum over the distinct
+// per-source transfers (|H1|^2*(4kT/R1) + ...), with those transfers listed
+// in low-entropy form, then the density at the start of the sweep, the
+// integrated rms over the band, the per-source contributions, the
+// input-referred density at the sweep start (S_out/|H(s)|^2 there -- the
+// unambiguous single-frequency referral; a band-integrated referral is not
+// reported because for a network whose gain falls away it diverges toward
+// the top of the band), and the signal transfer. Densities are V/sqrt(Hz)
+// for a voltage-source excitation and A/sqrt(Hz) for a current-source one.
 // ---------------------------------------------------------------------------
 CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
     CardResult cr;
@@ -3436,7 +3529,6 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
     ex d2_fwd = ex(1);
     for (const auto& fac : fwd_pruned.den_factors) d2_fwd *= brick2(fac.expr);
     if (!d2_fwd.is_zero()) h2_fwd = h2_fwd / d2_fwd;
-    NumericEvaluator fwd_num(fwd, pt);
     auto h2_of = [&](Src& src) {
         src.h2_scale = ex(1);
         src.pruned = fwd_pruned;
@@ -3490,9 +3582,7 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
         return p;
     };
     std::vector<double> vout(npts, 0.0);    // output V^2/Hz
-    std::vector<double> vin(npts, 0.0);     // input-referred (A^2/Hz or V^2/Hz)
     std::vector<std::pair<std::string, double>> per_source;    // output V^2
-    std::vector<std::pair<std::string, double>> per_source_in; // input A^2/V^2
     // Evaluate each distinct |H|^2 spectrum once. Most sources share it, so
     // the sweep is not repeated per noise source.
     struct Spectrum {
@@ -3522,41 +3612,25 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
         spectra.push_back({src.h2, std::move(values)});
         return spectra.back().values;
     };
-    NumericEvaluator fwd_eval(fwd, pt);
     for (auto& src : srcs) {
-        // trapezoid in log-f for the integrated power (output and input)
+        // trapezoid in log-f for the integrated power
         const std::vector<double>& spec = spectrum_of(src);
         double scale_num = eval_complex(src.h2_scale, pt, 0.0).real();
-        double area = 0.0, area_in = 0.0;
+        double area = 0.0;
         for (int i = 1; i < npts; ++i) {
-            double w1 = 2.0 * M_PI * freqs[i];
-            double x2 = spec[i];
-            double c = psd_of(src, freqs[i]) * x2 * scale_num * scale_num;
-            double w0 = 2.0 * M_PI * freqs[i - 1];
-            double x2m = spec[i - 1];
-            double cm = psd_of(src, freqs[i - 1]) * x2m * scale_num *
-                        scale_num;
+            double c = psd_of(src, freqs[i]) * spec[i] * scale_num * scale_num;
+            double cm = psd_of(src, freqs[i - 1]) * spec[i - 1] *
+                        scale_num * scale_num;
             double lf = std::log(freqs[i] / freqs[i - 1]);
             area += 0.5 * (c * freqs[i] + cm * freqs[i - 1]) * lf;
             vout[i] += c;
             vout[i - 1] += cm;
-            // input-referred: divide by |H_fwd(f)|^2 (the same referral)
-            double hf1 = std::norm(fwd_eval(w1));
-            double hf0 = std::norm(fwd_eval(w0));
-            double ci = hf1 > 0.0 ? c / hf1 : 0.0;
-            double cim = hf0 > 0.0 ? cm / hf0 : 0.0;
-            area_in += 0.5 * (ci * freqs[i] + cim * freqs[i - 1]) * lf;
-            vin[i] += ci;
-            vin[i - 1] += cim;
         }
         per_source.push_back({src.ref, area});
-        per_source_in.push_back({src.ref, area_in});
     }
     // total integrated output noise power (V rms^2) over the band
     double vout_total2 = 0.0;
     for (const auto& ps : per_source) vout_total2 += ps.second;
-    double vin_total2 = 0.0;
-    for (const auto& ps : per_source_in) vin_total2 += ps.second;
 
     // ---- symbolic output noise density -----------------------------------
     // Whiteboard-style decomposition: the output noise is a sum of per-source
@@ -3568,21 +3642,12 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
     // engineer would write it by hand. Thermal and flicker are kept apart.
     struct Group {
         ex h2;                       // |H(j2*pi*f)|^2 (bracket product)
+        ex H;                        // the transfer itself (for the report)
         ex i_th = 0;                 // sum of thermal/shot densities
         ex i_fl = 0;                 // sum of flicker coefficients (x 1/f)
         std::vector<std::string> refs;
     };
     std::vector<Group> groups;
-    // Per-source density expressions for the breakdown (thermal and flicker).
-    // `voltage` marks the amplifier's input voltage noise (e_n), whose symbol
-    // is a voltage density, not a current density (i_n).
-    struct SrcDens {
-        std::string ref, mech;
-        ex th, fl;                   // thermal density, flicker coefficient
-        double th_num = 0.0, fl_num = 0.0;
-        bool voltage = false;
-    };
-    std::vector<SrcDens> dens;
     for (const auto& src : srcs) {
         ex h2 = src.h2;
         if (h2.is_zero()) continue;
@@ -3594,11 +3659,6 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
             th = th * scale2;
             fl = fl * scale2;
         }
-        dens.push_back({src.ref, src.mech, th, fl, src.psd_const,
-                        src.corner_hz > 0.0
-                            ? src.psd_const * src.corner_hz
-                            : 0.0,
-                        src.voltage});
         bool merged = false;
         for (auto& g : groups)
             if (g.h2.is_equal(h2)) {
@@ -3611,6 +3671,7 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
         if (!merged) {
             Group g;
             g.h2 = h2;
+            g.H = src.xfer;
             g.i_th = th;
             g.i_fl = fl;
             g.refs.push_back(src.ref);
@@ -3640,16 +3701,7 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
         if (hv > 0.0) hfwd2_f0 = hv;
     }
 
-    auto db20 = [](double x) -> double {
-        return x > 0 ? 20.0 * std::log10(x) : -1e300;
-    };
-
     double vout_rms = std::sqrt(vout_total2);
-    // The input-referred rms is the output rms divided by |H_fwd(f0)| (the
-    // same referral the density uses).
-    double gain0 = std::sqrt(hfwd2_f0);
-    double iin_rms = input_is_current && gain0 > 0 ? vout_rms / gain0 : 0.0;
-    double vin_rms = !input_is_current && gain0 > 0 ? vout_rms / gain0 : 0.0;
 
     // Output density at f0 and input-referred density at f0 (numeric).
     double sv_at_f0 = npts > 0 ? vout[0] : 0.0;
@@ -3689,39 +3741,35 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
             tex += " + \\frac{" + to_latex(g.i_fl) + "}{f}";
         }
     };
-    // Source-noise-density list (shared by both portions).
-    std::string dens_txt, dens_tex;
+    // Symbolic OUTPUT density, whiteboard style: one term per distinct
+    // transfer, each = |H_j(s)|^2 * (thermal + flicker/f). Groups whose
+    // transfer is the signal transfer H(s) use |H|^2; the rest are named
+    // H1, H2, ... and their low-entropy forms are listed under the formula,
+    // so the reader can see exactly where each source's noise goes (a series
+    // resistor's noise does NOT travel by H(s): R1's does here, R2's sees a
+    // zero from the feedback path).
+    std::string out_ENVLP_txt, out_ENVLP_tex;
+    std::vector<std::string> group_names;   // per group: "", "H", "H1", ...
     {
-        std::ostringstream t, x;
-        for (const auto& d : dens) {
-            // The amplifier's en is a voltage-noise density (V^2/Hz); the
-            // device/resistor sources are current-noise densities (A^2/Hz).
-            const char* sym = d.voltage ? "e_n^2" : "i_n^2";
-            const char* ENVLP_th = d.voltage ? "e_{n,th}^2" : "i_{n,th}^2";
-            const char* ENVLP_fl = d.voltage ? "e_{n,1/f}^2" : "i_{n,1/f}^2";
-            const char* unit = d.voltage ? "V" : "A";
-            t << "    " << d.ref << " (thermal): " << sym << " = " << pretty(d.th)
-              << " " << unit << "^2/Hz\n";
-            x << "\\mathrm{" << d.ref << "}:\\quad " << ENVLP_th << " = "
-              << to_latex(d.th) << "\\ " << unit << "^2/Hz\n";
-            if (!d.fl.is_zero()) {
-                t << "    " << d.ref << " (flicker): " << sym << " = "
-                  << pretty(d.fl) << "/f " << unit << "^2/Hz\n";
-                x << "\\mathrm{" << d.ref << "}:\\quad " << ENVLP_fl
-                  << " = \\frac{" << to_latex(d.fl) << "}{f}\\ " << unit
-                  << "^2/Hz\n";
+        ex fwd_h2 = mag2f(fwd);
+        // Number the non-unity, non-H groups H1, H2, ...
+        group_names.assign(groups.size(), "");
+        int hn = 1;
+        for (size_t j = 0; j < groups.size(); ++j) {
+            const Group& g = groups[j];
+            if (g.h2.is_equal(ex(1))) group_names[j] = "";
+            else if (!fwd.is_zero() && g.h2.is_equal(fwd_h2)) group_names[j] = "H";
+            else {
+                char b[16];
+                std::snprintf(b, sizeof(b), "H%d", hn++);
+                group_names[j] = b;
             }
         }
-        dens_txt = t.str();
-        dens_tex = x.str();
-    }
-    // Symbolic OUTPUT density: S_v(f) = sum_j |H_j|^2 * (i_j,th + i_j,fl/f).
-    std::string out_ENVLP_txt, out_ENVLP_tex;
-    {
         std::ostringstream t, x;
         std::string tt = "    " + out_sym + "(f) = ";
         std::string xx = std::string("S_{") +
                          (output_is_current ? "i" : "v") + "}(f) = ";
+        std::ostringstream lt, lx;   // the named transfer list
         for (size_t j = 0; j < groups.size(); ++j) {
             const Group& g = groups[j];
             std::string in_t, in_x;
@@ -3734,59 +3782,39 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
                 tt += "(" + in_t + ")";
                 xx += "\\left(" + in_x + "\\right)";
             } else {
-                tt += "H(s)^2 * (" + in_t + ")";
-                xx += "\\left|H\\right|^2\\left(" + in_x + "\\right)";
+                tt += "|" + group_names[j] + "(s)|^2*(" + in_t + ")";
+                xx += "\\left|" + group_names[j] +
+                      "\\right|^2\\left(" + in_x + "\\right)";
+                if (group_names[j] != "H") {
+                    // list this group's transfer so |H1|^2 is not a bare symbol
+                    std::string xt, xx2;
+                    render_xfer(g.H, xt, xx2);
+                    std::string refs;
+                    for (size_t k = 0; k < g.refs.size(); ++k)
+                        refs += (k ? ", " : "") + g.refs[k];
+                    lt << "    " << group_names[j] << "(s) = " << xt << "   ["
+                       << refs << "]\n";
+                    lx << "\\mathrm{" << group_names[j]
+                       << "}(s) = " << xx2 << "\\quad \\mathrm{[" << refs <<
+                          "]}\n";
+                }
             }
         }
         t << tt << "\n";
         x << xx << "\n";
-        out_ENVLP_txt = t.str();
-        out_ENVLP_tex = x.str();
-    }
-    // Symbolic INPUT density: S_in(f) = S_out(f)/|H|^2, so the device/resistor
-    // currents drop their H(s)^2 and the amp's en becomes en^2/H(s)^2. The
-    // symbol follows the input kind: a voltage source refers to V^2/Hz, a
-    // current source to A^2/Hz.
-    const std::string in_sym = input_is_current ? "S_i" : "S_v";
-    std::string in_ENVLP_txt, in_ENVLP_tex;
-    {
-        std::ostringstream t, x;
-        std::string it = "    " + in_sym + "(f) = ";
-        std::string ix = std::string("S_{") +
-                         (input_is_current ? "i" : "v") + "}(f) = ";
-        for (size_t j = 0; j < groups.size(); ++j) {
-            const Group& g = groups[j];
-            std::string in_t, in_x;
-            inner_expr(g, in_t, in_x);
-            bool unity = g.h2.is_equal(ex(1));
-            it += std::string(j ? " + " : "");
-            ix += std::string(j ? " + " : "");
-            if (unity) {
-                it += "(" + in_t + ")/H(s)^2";
-                ix += "\\frac{" + in_x + "}{\\left|H\\right|^2}";
-            } else {
-                it += "(" + in_t + ")";
-                ix += "\\left(" + in_x + "\\right)";
-            }
-        }
-        t << it << "\n";
-        x << ix << "\n";
-        in_ENVLP_txt = t.str();
-        in_ENVLP_tex = x.str();
+        out_ENVLP_txt = t.str() + lt.str();
+        out_ENVLP_tex = x.str() + lx.str();
     }
 
 
-    // ---- reports: text and LaTeX, section-for-section identical ----------
-    // Both list the sources, the density at f0, the integrated result, the
-    // symbolic forms, then the per-source breakdown, in that order.
+    // ---- report: text and LaTeX, section-for-section identical ------------
+    // One output-noise section, in reading order: the symbolic density with
+    // its named transfers, the density at the sweep start, the integrated
+    // rms, the per-source contributions, the input-referred density, and the
+    // signal transfer.
     std::sort(per_source.begin(), per_source.end(),
               [](const auto& a, const auto& b) { return a.second > b.second; });
     double tot = vout_total2 > 0 ? vout_total2 : 1e-300;
-
-    // per_source_in was built in the same numeric loop as per_source.
-    std::sort(per_source_in.begin(), per_source_in.end(),
-              [](const auto& a, const auto& b) { return a.second > b.second; });
-    double tot_in = vin_total2 > 0 ? vin_total2 : 1e-300;
 
     std::string rep, lrep;
     {
@@ -3801,33 +3829,32 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
         // ============================ OUTPUT =============================
         t << "\nOutput Noise\n------------\n";
         x << "Output Noise:\n";
-        // density symbolic
-        t << "  Density " << out_sym << "(f) [" << out_unit
-          << "^2/Hz]:\n" << out_ENVLP_txt;
-        x << "\\mathrm{Density}\\ S_{"
-          << (output_is_current ? "i" : "v") << "}(f):\n" << out_ENVLP_tex;
-        // density at f0 (numeric)
+        // Symbolic density: one term per distinct transfer, then the named
+        // transfers themselves (so |H1|^2 is never a bare symbol).
+        t << out_ENVLP_txt;
+        x << out_ENVLP_tex;
+        // density at f0 (numeric), with the sqrt-Hz reading
         {
             char b[200];
             std::snprintf(b, sizeof(b),
-                          ("    " + out_sym + "(%s) = %.4g " + out_unit +
-                          "^2/Hz   (%.2f dB" + out_unit + "^2/Hz, %.4g " +
-                          out_unit + "/sqrt(Hz))\n").c_str(),
-                          eng::format_hz(f0).c_str(), sv_at_f0,
-                          sv_at_f0 > 0 ? 10.0 * std::log10(sv_at_f0) : -1e300,
-                          std::sqrt(std::max(0.0, sv_at_f0)));
+                          "    %s(%s) = %.4g %s^2/Hz  =  %s %s/sqrt(Hz)\n",
+                          out_sym.c_str(), eng::format_hz(f0).c_str(), sv_at_f0,
+                          out_unit.c_str(),
+                          eng::format_eng(std::sqrt(std::max(0.0, sv_at_f0)), 4)
+                              .c_str(),
+                          out_unit.c_str());
             t << b;
             x << "S_{" << (output_is_current ? "i" : "v")
               << "} = \\mathrm{" << eng::format_si(sv_at_f0, 4) << "\\ "
               << out_unit << "^2/Hz}\n";
         }
-        // integrated
+        // integrated over the band
         {
             char b[160];
             std::snprintf(b, sizeof(b),
                           ("    Integrated: " + out_rms_name + " = %.4g " +
-                           out_unit + " rms   (%.2f dB" + out_unit + ")\n").c_str(),
-                          vout_rms, db20(vout_rms));
+                           out_unit + " rms\n").c_str(),
+                          vout_rms);
             t << b;
             x << "\\mathrm{Integrated:}\\ \\mathrm{"
               << (output_is_current ? "I_{n,out}" : "V_{n,out}")
@@ -3839,76 +3866,47 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
         for (const auto& ps : per_source) {
             std::string pct = eng::format_percent(100.0 * ps.second / tot, 3);
             char sb[192];
-            std::snprintf(sb, sizeof(sb), ("    %-8s %8s %%   %.3g " +
-                          out_unit + "^2\n").c_str(),
-                          ps.first.c_str(), pct.c_str(), ps.second);
+            std::snprintf(sb, sizeof(sb),
+                          ("    %-8s %8s %%   %.3g " + out_unit + "^2" +
+                           "   %s %s rms\n").c_str(),
+                          ps.first.c_str(), pct.c_str(), ps.second,
+                          eng::format_eng(std::sqrt(ps.second), 4).c_str(),
+                          out_unit.c_str());
             t << sb;
             x << "\\mathrm{" << ps.first << "} = " << pct << "\\%\n";
         }
-
-        // ============================ INPUT ==============================
-        const char* in_unit = input_is_current ? "A" : "V";
-        t << "\nInput Noise\n-----------\n";
-        x << "Input Noise:\n";
-        t << "  Density " << in_sym << "(f) [" << in_unit
-          << "^2/Hz]:\n" << in_ENVLP_txt;
-        x << "\\mathrm{Density}\\ S_{"
-          << (input_is_current ? "i" : "v") << "}(f):\n" << in_ENVLP_tex;
+        // Input-referred density, at one frequency only. Referring the whole
+        // spectrum (dividing by |H(s)|^2 across the band) is meaningless for
+        // a network whose gain falls away: S_out/|H|^2 grows exactly where H
+        // falls, so an "integrated input-referred noise" is dominated by the
+        // top of the band and describes nothing. The density at the band
+        // start is the unambiguous figure.
         {
-            char b[200];
-            std::snprintf(b, sizeof(b),
-                          ("    " + in_sym +
-                           "(%s) = %.4g %s^2/Hz   (%.2f dB%s^2/Hz)\n").c_str(),
-                          eng::format_hz(f0).c_str(), sin_at_f0, in_unit,
-                          sin_at_f0 > 0 ? 10.0 * std::log10(sin_at_f0) : -1e300,
-                          in_unit);
-            t << b;
-            x << "S_{" << (input_is_current ? "i" : "v")
-              << "} = \\mathrm{" << eng::format_si(sin_at_f0, 4) << "\\ "
-              << in_unit << "^2/Hz}\n";
-        }
-        if (input_is_current) {
+            const char* ref_unit = input_is_current ? "A" : "V";
             char b[192];
             std::snprintf(b, sizeof(b),
-                          "    Integrated: I_n,in = %.4g A rms   (%.2f dBA)\n",
-                          iin_rms, db20(iin_rms));
+                          (std::string("    Input-referred at %s: %s %s/sqrt(Hz)") +
+                           "   (= %s/|H(s)|^2)\n").c_str(),
+                          eng::format_hz(f0).c_str(),
+                          eng::format_eng(std::sqrt(std::max(0.0, sin_at_f0)),
+                                          4)
+                              .c_str(),
+                          ref_unit, out_sym.c_str());
             t << b;
-            x << "\\mathrm{Integrated:}\\ \\mathrm{I_{n,in}} = \\mathrm{"
-              << eng::format_si(iin_rms, 4) << "\\ A_{rms}}\n";
-        } else {
-            char b[192];
-            std::snprintf(b, sizeof(b),
-                          "    Integrated: V_n,in = %.4g V rms   (%.2f dBV)\n",
-                          vin_rms, db20(vin_rms));
-            t << b;
-            x << "\\mathrm{Integrated:}\\ \\mathrm{V_{n,in}} = \\mathrm{"
-              << eng::format_si(vin_rms, 4) << "\\ V_{rms}}\n";
+            x << "\\mathrm{Input\\text{-}referred}\\ \\mathrm{at}\\ "
+              << eng::latex_safe(eng::format_hz(f0)) << ":\\ \\mathrm{"
+              << eng::format_si(std::sqrt(std::max(0.0, sin_at_f0)), 4) << "\\ "
+              << ref_unit << "/sqrt(Hz)}\n";
         }
-        t << "  Contribution:\n";
-        x << "\\mathrm{Contribution:}\n";
-        for (const auto& ps : per_source_in) {
-            std::string pct =
-                eng::format_percent(100.0 * ps.second / tot_in, 3);
-            char sb[192];
-            std::snprintf(sb, sizeof(sb), "    %-8s %8s %%\n",
-                          ps.first.c_str(), pct.c_str());
-            t << sb;
-            x << "\\mathrm{" << ps.first << "} = " << pct << "\\%\n";
-        }
-
-        // The symbolic definitions (source densities and H(s)) close the
-        // report, after the two quantities the user reads first.
-        t << "\nSource Noise Densities\n----------------------\n" << dens_txt;
-        x << "Source Noise Densities:\n" << dens_tex;
-        t << "\nTransducer\n----------\n    H(s) = " << fwd_txt << "\n";
-        x << "Transducer:\\quad H(s) = " << fwd_tex << "\n";
+        // The signal transfer, so the noise can be read against it.
+        t << "    Signal transfer H(s) = " << fwd_txt << "\n";
+        x << "\\mathrm{H}(s) = " << fwd_tex << "\n";
 
         rep = t.str();
         lrep = x.str();
     }
 
     // ---- publish spectrum + metrics on the result ------------------------
-    cr.has_transfer = false;
     {
         AnalysisResult res;
         res.input_desc = s.input_ref;
@@ -3917,10 +3915,8 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
         res.sweep = s.sweep;
         res.has_noise = true;
         res.noise_input_is_current = input_is_current;
-        res.noise_vout_total = vout_rms;
-        res.noise_iin_total = iin_rms;
-        res.noise_ENVLP_text = out_ENVLP_txt + in_ENVLP_txt;
-        res.noise_ENVLP_latex = out_ENVLP_tex + in_ENVLP_tex;
+        res.noise_ENVLP_text = out_ENVLP_txt;
+        res.noise_ENVLP_latex = out_ENVLP_tex;
         for (int i = 0; i < npts; ++i) {
             res.noise_f_hz.push_back(freqs[i]);
             res.noise_vout.push_back(std::sqrt(vout[i]));
@@ -3940,7 +3936,7 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
             bool unity = g.h2.is_equal(ex(1));
             tx << (j ? " + " : "");
             if (unity) tx << "(" << in_t << ")";
-            else tx << "H(s)^2*(" << in_t << ")";
+            else tx << "|" << group_names[j] << "(s)|^2*(" << in_t << ")";
         }
         cr.summary = tx.str();
     }
@@ -3951,11 +3947,9 @@ CardResult analyze_noise(const Circuit& c, const AnalysisSpec& s) {
     cr.text = cr.summary;
     cr.report = rep;
     cr.values.push_back({"Vout_n", eng::format_si(vout_rms, 8)});
-    if (input_is_current)
-        cr.values.push_back({"Iin_n", eng::format_si(iin_rms, 8)});
-    else
-        cr.values.push_back({"Vin_n", eng::format_si(vin_rms, 8)});
-    (void)s_sym;
+    cr.values.push_back({input_is_current ? "Iin_n(f0)" : "Vin_n(f0)",
+                         eng::format_si(std::sqrt(std::max(0.0, sin_at_f0)),
+                                        4)});
     return cr;
 }
 
@@ -4617,6 +4611,60 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
         }
         if (source && have_step) {
             try {
+                // The closed form is a small-signal linearization, so it has
+                // to be the same linearization the waveform settled into:
+                // sync the device parameters the symbolic model reads (gm,
+                // ro) from the MOSFETs at the settled operating point (the
+                // last waveform point), filling only parameters the user has
+                // not set, and run the source levels at their end-of-run
+                // value so the operating point is the settled one.
+                Circuit c_eq = c;
+                for (auto& cc : c_eq.comps) {
+                    if (cc.kind != Kind::V && cc.kind != Kind::I) continue;
+                    cc.dc_text = eng::format_eng(
+                        transient_source_value(cc, to.t_stop, to.t_stop), 12);
+                }
+                {
+                    const TransientPoint& settled = tr.points.back();
+                    for (auto& cc : c_eq.comps) {
+                        if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS)
+                            continue;
+                        const MosModel& mm =
+                            (cc.kind == Kind::NMOS) ? nm : pm;
+                        const double vgs =
+                            node_voltage(settled, cc.nodes[1]) -
+                            node_voltage(settled, cc.nodes[2]);
+                        const double vds =
+                            node_voltage(settled, cc.nodes[0]) -
+                            node_voltage(settled, cc.nodes[2]);
+                        MosEval e = eval_mos(mm, cc.param_estimate("W"),
+                                             cc.param_estimate("L"), vgs,
+                                             vds);
+                        if (std::fabs(e.gm) > 0.0 &&
+                            cc.param_text.find("gm") ==
+                                cc.param_text.end() &&
+                            cc.param_enabled("gm")) {
+                            cc.param_text["gm"] = eng::format_eng(e.gm, 6);
+                            cc.param_on["gm"] = true;
+                        }
+                        if (e.gds > 0.0 && std::isfinite(e.gds) &&
+                            cc.param_text.find("ro") ==
+                                cc.param_text.end() &&
+                            cc.param_enabled("ro")) {
+                            cc.param_text["ro"] =
+                                eng::format_eng(1.0 / e.gds, 6);
+                            cc.param_on["ro"] = true;
+                        } else if (cc.param_text.find("ro") ==
+                                       cc.param_text.end() &&
+                                   cc.param_enabled("ro")) {
+                            // The model has no channel-length modulation at
+                            // this bias (gds == 0): ro is infinite, so the
+                            // symbolic ro (enabled by default at 100k) would
+                            // soften the gain. Drop it to match the model.
+                            cc.param_on["ro"] = false;
+                        }
+                    }
+                }
                 AnalysisSpec tf = s;
                 tf.kind = AnalysisKind::TransferFunction;
                 tf.input_ref = src;
@@ -4637,7 +4685,7 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                     if (variant == 4) tt.tech.assume_saturation = true;
                     if (variant == 5) tt.tech.dc_mode = DcMode::GmOverId;
                     try {
-                        tfr = analyze_tf(c, tt);
+                        tfr = analyze_tf(c_eq, tt);
                         got = tfr.has_transfer;
                     } catch (...) {
                         got = false;
@@ -4645,17 +4693,70 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                 }
                 if (got) {
                     ex s_sym = tfr.transfer.params.get("s");
-                    int nz = 0, dz = 0;
-                    for (const auto& f : tfr.transfer.pruned.num_factors)
-                        if (f.origin_s) ++nz;
-                    for (const auto& f : tfr.transfer.pruned.den_factors)
-                        if (f.origin_s) ++dz;
+                    auto origins = [](const Pruned& p) {
+                        int nz = 0, dz = 0;
+                        for (const auto& f : p.num_factors)
+                            if (f.origin_s) ++nz;
+                        for (const auto& f : p.den_factors)
+                            if (f.origin_s) ++dz;
+                        return std::make_pair(nz, dz);
+                    };
+                    std::pair<int, int> od = origins(tfr.transfer.pruned);
+                    int nz = od.first, dz = od.second;
                     ex np =
                         tfr.transfer.pruned.num_poly *
                         GiNaC::pow(s_sym, nz);
                     ex dp =
                         tfr.transfer.pruned.den_poly *
                         GiNaC::pow(s_sym, dz);
+                    // A second-order hand equation prints its time constants
+                    // in physical form, which needs the polynomial's symbolic
+                    // coefficients. The approximate-factoring path rebuilds
+                    // them from numeric roots (right response, useless as a
+                    // hand equation), so retry with it off and take the
+                    // symbolic polynomial when it is the same degree. Skip
+                    // the retry entirely when the coefficients are already
+                    // symbolic -- that is a whole extra TF solve for nothing.
+                    {
+                        int dd0 = 0;
+                        bool numeric_top = false;
+                        try {
+                            dd0 = dp.has(s_sym) ? dp.degree(s_sym) : 0;
+                            ex top = dp.coeff(s_sym, dd0);
+                            numeric_top = is_a<GiNaC::numeric>(top);
+                        } catch (...) {
+                        }
+                        if (dd0 != 2 || !numeric_top) goto have_coeffs;
+                        AnalysisSpec tt = tf;
+                        tt.approx_factor = false;
+                        try {
+                            CardResult tfr2 = analyze_tf(c, tt);
+                            if (tfr2.has_transfer) {
+                                std::pair<int, int> od2 =
+                                    origins(tfr2.transfer.pruned);
+                                ex np2 = tfr2.transfer.pruned.num_poly *
+                                         GiNaC::pow(s_sym, od2.first);
+                                ex dp2 = tfr2.transfer.pruned.den_poly *
+                                         GiNaC::pow(s_sym, od2.second);
+                                int ddx = 0;
+                                try {
+                                    ddx = dp2.has(s_sym)
+                                              ? dp2.degree(s_sym)
+                                              : 0;
+                                } catch (...) {
+                                    ddx = -1;
+                                }
+                                if (ddx == 2) {
+                                    np = np2;
+                                    dp = dp2;
+                                    nz = od2.first;
+                                    dz = od2.second;
+                                }
+                            }
+                        } catch (...) {
+                        }
+                    }
+                    have_coeffs:
                     int nd = 0, dd = 0;
                     try {
                         nd = np.has(s_sym) ? np.degree(s_sym) : 0;
@@ -4725,8 +4826,11 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                         ex a2 = nd >= 2 ? np.coeff(s_sym, 2) : ex(0);
                         ex b1 = dp.coeff(s_sym, 1);
                         ex b2 = dp.coeff(s_sym, 2);
+                        // Factored, so squaring keeps (R1 + R2)^2 grouped
+                        // instead of distributing C2 into the sum first.
+                        ex b1f = GiNaC::factor(b1);
                         if (!b2.is_zero()) {
-                            ex disc = b1 * b1 - 4 * b2;
+                            ex disc = b1f * b1f - 4 * b2;
                             double disc_v = 0.0;
                             try {
                                 disc_v = syms::eval_complex(
@@ -4737,8 +4841,8 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                             }
                             if (disc_v > 0.0) {
                                 ex sq = GiNaC::sqrt(disc);
-                                ex r1 = (-b1 - sq) / (2 * b2);
-                                ex r2 = (-b1 + sq) / (2 * b2);
+                                ex r1 = (-b1f - sq) / (2 * b2);
+                                ex r2 = (-b1f + sq) / (2 * b2);
                                 ex n1 = a0 + a1 * r1 + a2 * r1 * r1;
                                 ex n2 = a0 + a1 * r2 + a2 * r2 * r2;
                                 ex k1 =
@@ -4785,42 +4889,68 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                                     tau_text(tau2) + " s, K1 = " + pretty(k1) +
                                     ", K2 = " + pretty(k2);
                             } else if (disc_v < 0.0) {
-                                // Underdamped pair: keep the coefficients
-                                // symbolic. A numeric underdamped RLC step
-                                // formula is not a hand equation.
-                                ex alpha = (-b1 / (2 * b2)).normal();
-                                ex wd = (GiNaC::sqrt(4 * b2 - b1 * b1) /
-                                         (2 * b2))
-                                            .normal();
+                                // Underdamped pair. With a constant numerator
+                                // the step response has the textbook form
+                                //   K*(1 - e^{-t/tau}*(cos(omega_d*t) +
+                                //        sin(omega_d*t)/(tau*omega_d)))
+                                // in which only tau and omega_d are named;
+                                // with numerator zeros the general two-term
+                                // form keeps Kc/Ks.
+                                ex alpha = (-b1f / (2 * b2)).normal();
+                                // No .normal() on wd: it expands (R1 + R2)^2
+                                // into four flat terms, and the grouped power
+                                // is the form a hand equation keeps.
+                                ex wd = GiNaC::sqrt(4 * b2 - b1f * b1f) /
+                                        (2 * b2);
                                 if (!alpha.is_zero()) {
-                                    ex nre = a0 + a1 * alpha +
-                                             a2 * (alpha * alpha - wd * wd);
-                                    ex nim = a1 * wd + 2 * a2 * alpha * wd;
-                                    ex dre = b1 + 2 * b2 * alpha;
-                                    ex dim = 2 * b2 * wd;
-                                    ex dre2 = alpha * dre - wd * dim;
-                                    ex dim2 = alpha * dim + wd * dre;
-                                    ex den2 = dre2 * dre2 + dim2 * dim2;
-                                    ex kc = (2 * (nre * dre2 + nim * dim2) /
-                                             den2)
-                                                .normal();
-                                    ex ks = (-2 * (nim * dre2 - nre * dim2) /
-                                             den2)
-                                                .normal();
                                     ex tau = (-1 / alpha).normal();
                                     const std::string amp_txt =
                                         eng::format_eng(step_amp, 4);
-                                    std::string body =
-                                        pretty(a0) +
-                                        " + exp(-t/tau)*(Kc*cos(omega_d*t) + "
-                                        "Ks*sin(omega_d*t))";
-                                    std::string body_tex =
-                                        to_latex(a0) +
-                                        " + e^{-t/\\tau}\\left(K_c\\cos("
-                                        "\\omega_d t)+K_s\\sin(\\omega_d "
-                                        "t)\\right)";
+                                    std::string body, body_tex;
+                                    if (nd == 0) {
+                                        body = "(1 - exp(-t/tau)*(cos(omega_d*t)"
+                                               " + sin(omega_d*t)/(tau*omega_d)))";
+                                        body_tex =
+                                            "\\left(1 - e^{-t/\\tau}"
+                                            "\\left(\\cos(\\omega_d t)"
+                                            "+\\frac{1}{\\tau\\,\\omega_d}"
+                                            "\\sin(\\omega_d t)\\right)"
+                                            "\\right)";
+                                        if (!a0.is_equal(ex(1))) {
+                                            body = "(" + pretty(a0) + "*" +
+                                                   body + ")";
+                                            body_tex =
+                                                "\\left(" + to_latex(a0) +
+                                                "*" + body_tex + "\\right)";
+                                        }
+                                    } else {
+                                        ex nre = a0 + a1 * alpha +
+                                                 a2 * (alpha * alpha -
+                                                       wd * wd);
+                                        ex nim = a1 * wd + 2 * a2 * alpha * wd;
+                                        ex dre = b1f + 2 * b2 * alpha;
+                                        ex dim = 2 * b2 * wd;
+                                        ex dre2 = alpha * dre - wd * dim;
+                                        ex dim2 = alpha * dim + wd * dre;
+                                        ex den2 = dre2 * dre2 + dim2 * dim2;
+                                        ex kc = (2 * (nre * dre2 + nim * dim2) /
+                                                 den2)
+                                                    .normal();
+                                        ex ks = (-2 *
+                                                     (nim * dre2 - nre * dim2) /
+                                                 den2)
+                                                    .normal();
+                                        body = pretty(a0) +
+                                               " + exp(-t/tau)*(Kc*cos(omega_d*t)"
+                                               " + Ks*sin(omega_d*t))";
+                                        body_tex = to_latex(a0) +
+                                                   " + e^{-t/\\tau}\\left(K_c"
+                                                   "\\cos(\\omega_d t)+K_s"
+                                                   "\\sin(\\omega_d t)"
+                                                   "\\right)";
+                                    }
                                     if (std::fabs(step_amp - 1.0) > 1e-12) {
-                                        body = amp_txt + "*(" + body + ")";
+                                        body = amp_txt + "*" + body;
                                         body_tex = to_latex(ex(step_amp)) +
                                                    "\\left(" + body_tex +
                                                    "\\right)";
@@ -4830,17 +4960,64 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
                                                "\\quad \\tau=" +
                                                to_latex(tau) +
                                                ",\\;\\omega_d=" +
-                                               to_latex(wd) + ",\\;K_c=" +
-                                               to_latex(kc) + ",\\;K_s=" +
-                                               to_latex(ks);
+                                               to_latex(wd);
+                                    // tau and omega_d in physical form (the
+                                    // symbolic polynomial makes them R/C
+                                    // expressions), with their values beside.
+                                    double tau_n = 0.0, wd_n = 0.0;
+                                    try {
+                                        tau_n = syms::eval_complex(
+                                                    tau, tfr.transfer.params,
+                                                    0.0)
+                                                    .real();
+                                    } catch (...) {
+                                    }
+                                    try {
+                                        wd_n = syms::eval_complex(
+                                                   wd, tfr.transfer.params, 0.0)
+                                                   .real();
+                                    } catch (...) {
+                                    }
                                     eq_note =
                                         "second-order complex-pole response; "
                                         "tau = " +
-                                        pretty(tau) + " s, omega_d = " +
-                                        pretty(wd) + " rad/s, Kc = " +
-                                        pretty(kc) + ", Ks = " + pretty(ks);
+                                        pretty(tau) + " = " +
+                                        eng::format_eng(tau_n, 4) + " s; "
+                                        "omega_d = " +
+                                        pretty(wd) + " = " +
+                                        eng::format_si(wd_n, 5) + " rad/s";
                                 }
                             }
+                        }
+                    }
+                    // The output cannot jump: v(0+) is the t=0 node voltage,
+                    // while the closed form's constant is the settled value.
+                    // Add the initial value as a leading constant so the
+                    // equation and the waveform share a reference, and say
+                    // what the equation is.
+                    if (!eq_text.empty() && !tr.points.empty()) {
+                        const TransientPoint& p0 = tr.points.front();
+                        double off = 0.0;
+                        if (is_current) {
+                            auto it = p0.branch_i.find(branch);
+                            off = it == p0.branch_i.end() ? 0.0 : it->second;
+                        } else if (is_diff) {
+                            off = node_voltage(p0, node_a) -
+                                  node_voltage(p0, node_b);
+                        } else {
+                            off = node_voltage(p0, node_a);
+                        }
+                        if (off != 0.0) {
+                            const std::string pre = label + "(t) = ";
+                            eq_text = pre + eng::format_eng(off, 6) + " + " +
+                                      eq_text.substr(pre.size());
+                            eq_latex = pre + eng::format_eng(off, 6) + " + " +
+                                       eq_latex.substr(pre.size());
+                            eq_note = (eq_note.empty() ? std::string()
+                                                       : eq_note + "; ") +
+                                      "small-signal: linearized about the "
+                                      "settled operating point; the leading "
+                                      "constant is v(0+)";
                         }
                     }
                 }

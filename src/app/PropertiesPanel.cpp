@@ -22,124 +22,6 @@ using syms::Kind;
 wxBEGIN_EVENT_TABLE(PropertiesPanel, wxScrolledWindow)
 wxEND_EVENT_TABLE()
 
-namespace {
-// 10 dB mantissa steps; combined with the exponent (steps of 3) these give
-// the engineer's E-series-style orders of magnitude.
-const wxArrayString kMantissas = [] {
-    wxArrayString a;
-    for (const char* s : {"1", "3.3", "10", "33", "100", "330", "1000"})
-        a.Add(s);
-    return a;
-}();
-// Exponent dropdown entries. Each row shows the power-of-ten *and* the SI
-// prefix letter it maps to (e.g. "-3" -> "m" for milli). The numeric part is
-// what we store / parse; the suffix is a hint, so the dropdown doubles as a
-// cheat-sheet for which letter to expect on the schematic.
-const wxArrayString kExponents = [] {
-    wxArrayString a;
-    struct E { int p; const char* suf; };
-    static const E table[] = {
-        { 18, "E"}, { 15, "P"}, { 12, "T"}, { 9, "G"}, { 6, "M"},
-        {  3, "k"}, {  0, ""  }, {-3, "m"}, {-6, "u"}, {-9, "n"},
-        {-12, "p"}, {-15, "f"}, {-18, "a"}, {-21, "z"},
-    };
-    for (const auto& e : table) {
-        if (e.suf[0])
-            a.Add(wxString::Format("%d (%s)", e.p, e.suf));
-        else
-            a.Add(wxString::Format("%d", e.p));
-    }
-    return a;
-}();
-
-// SI prefix letter for a power-of-ten exponent, or '\0' when none matches.
-char si_letter_for_exp(int e) {
-    switch (e) {
-        case  18: return 'E';
-        case  15: return 'P';
-        case  12: return 'T';
-        case   9: return 'G';
-        case   6: return 'M';
-        case   3: return 'k';
-        case   0: return '\0';
-        case  -3: return 'm';
-        case  -6: return 'u';
-        case  -9: return 'n';
-        case -12: return 'p';
-        case -15: return 'f';
-        case -18: return 'a';
-        case -21: return 'z';
-    }
-    return '\0';
-}
-
-void decompose(double v, double& mant, int& exp) {
-    if (!(v > 0.0) || !std::isfinite(v)) {
-        mant = 1.0;
-        exp = 0;
-        return;
-    }
-    exp = 3 * int(std::floor(std::log10(v) / 3.0));
-    // clamp to the dropdown's range (-21 .. +18 in steps of 3)
-    if (exp > 18) exp = 18;
-    if (exp < -21) exp = -21;
-    mant = v / std::pow(10.0, exp);
-    // snap to the nearest preset mantissa (also keeps values tidy)
-    static const double ms[] = {1, 3.3, 10, 33, 100, 330, 1000};
-    double best = ms[0];
-    double bestd = 1e300;
-    for (double m : ms) {
-        double d = std::fabs(std::log(mant / m));
-        if (d < bestd) { bestd = d; best = m; }
-    }
-    mant = best;
-    if (mant >= 1000.0) { mant = 1.0; exp += 3; }
-}
-
-wxString fmt_num(double m) {
-    wxString s = wxString::Format("%.4g", m);
-    return s;
-}
-
-// The exponent combo's current text: the plain exponent, with the SI letter
-// in parentheses when one exists ("-3 (m)"). parse_exp_string reads either.
-wxString exp_display(int exp) {
-    char l = si_letter_for_exp(exp);
-    if (l) return wxString::Format("%d (%c)", exp, l);
-    return wxString::Format("%d", exp);
-}
-
-// Compose the value_text written back into the schematic: the bare mantissa,
-// then the SI letter for the chosen exponent. e.g. mant=10 exp=-9 -> "10n".
-// exp==0 has no suffix, so it reads back as the bare number (no unit).
-wxString fmt_value(double mant, int exp) {
-    if (exp == 0) return fmt_num(mant);
-    char l = si_letter_for_exp(exp);
-    if (l) return fmt_num(mant) + wxString(l);
-    return fmt_num(mant) + "e" + wxString::Format("%d", exp);
-}
-
-// Parse the leading integer out of an exponent combo string ("-9" or
-// "-9 (n)"). Returns true on success; out holds the exponent value.
-bool parse_exp_string(const wxString& s, long& out) {
-    wxString t = s;
-    t = t.Trim(true).Trim(false);
-    long sign = 1;
-    if (!t.IsEmpty() && t[0] == '-') { sign = -1; t = t.Mid(1); }
-    else if (!t.IsEmpty() && t[0] == '+') { t = t.Mid(1); }
-    long v = 0;
-    bool any = false;
-    for (size_t i = 0; i < t.Length(); ++i) {
-        wxChar ch = t[i];
-        if (ch >= '0' && ch <= '9') { v = v * 10 + (ch - '0'); any = true; }
-        else break;
-    }
-    if (!any) return false;
-    out = sign * v;
-    return true;
-}
-} // namespace
-
 PropertiesPanel::PropertiesPanel(wxWindow* parent)
     : wxScrolledWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                        wxVSCROLL) {
@@ -169,24 +51,8 @@ wxTextCtrl* PropertiesPanel::add_text(const wxString& label,
         on_change(e.GetString());
         if (on_edited) on_edited();
     });
+    bind_edit_session(tc);
     return tc;
-}
-
-wxSpinCtrl* PropertiesPanel::add_spin(const wxString& label, int value, int min,
-                                      int max,
-                                      std::function<void(int)> on_change) {
-    auto* sizer = GetSizer();
-    sizer->Add(new wxStaticText(this, wxID_ANY, label), 0,
-               wxALIGN_CENTER_VERTICAL, 4);
-    auto* sc = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition,
-                              wxDefaultSize, wxSP_ARROW_KEYS, min, max, value);
-    sizer->Add(sc, 1, wxEXPAND | wxRIGHT, 6);
-    sc->Bind(wxEVT_SPINCTRL, [this, on_change](wxSpinEvent& e) {
-        if (rebuilding_) return;
-        on_change(e.GetPosition());
-        if (on_edited) on_edited();
-    });
-    return sc;
 }
 
 namespace {
@@ -310,6 +176,7 @@ void PropertiesPanel::add_mantissa_exp(syms::Component* comp,
     card->Fit();
 
     auto commit = [this, comp, name, tc, ch]() {
+        start_edit_undo();
         int s = ch->GetSelection();
         std::string pre = (s >= 0 && s < kSiCount) ? kSiSuffixes[s].suffix : "";
         comp->param_text[name] = tc->GetValue().ToStdString() + pre;
@@ -318,6 +185,7 @@ void PropertiesPanel::add_mantissa_exp(syms::Component* comp,
     };
     if (cb)
         cb->Bind(wxEVT_CHECKBOX, [this, comp, name, tc, ch](wxCommandEvent& e) {
+            start_edit_undo();
             comp->param_on[name] = e.IsChecked();
             tc->Enable(e.IsChecked());
             ch->Enable(e.IsChecked());
@@ -332,6 +200,9 @@ void PropertiesPanel::add_mantissa_exp(syms::Component* comp,
         if (rebuilding_) return;
         commit();
     });
+    bind_edit_session(tc);
+    bind_edit_session(ch);
+    if (cb) bind_edit_session(cb);
 }
 
 void PropertiesPanel::add_param_row(syms::Component* comp,
@@ -359,12 +230,14 @@ void PropertiesPanel::add_param_row(syms::Component* comp,
             if (rebuilding_) return;
             double v = 0.0;
             if (!tc->GetValue().ToDouble(&v)) return;
+            start_edit_undo();
             if (v > 1.0) { v = 1.0; tc->ChangeValue(wxString("1")); }
             if (v < -1.0) { v = -1.0; tc->ChangeValue(wxString("-1")); }
             comp->param_text[name] = wxString::Format("%g", v).ToStdString();
             doc_->dirty = true;
             if (on_edited) on_edited();
         });
+        bind_edit_session(tc);
         return;
     }
     std::string u = unit;
@@ -393,10 +266,12 @@ void PropertiesPanel::add_scalar_row(const wxString& label, std::string* target,
 
     tc->Bind(wxEVT_TEXT, [this, target, tc](wxCommandEvent&) {
         if (rebuilding_) return;
+        start_edit_undo();
         *target = tc->GetValue().ToStdString(); // keep exactly what was typed
         doc_->dirty = true;
         if (on_edited) on_edited();
     });
+    bind_edit_session(tc);
 }
 
 namespace {
@@ -523,12 +398,15 @@ void PropertiesPanel::add_value_row(const wxString& label, std::string* target,
         std::string n = ntc->GetValue().ToStdString();
         while (!n.empty() && n.back() == ' ') n.pop_back();
         if (n.empty()) return;
+        start_edit_undo();
         *target = n + pre;
         doc_->dirty = true;
         if (on_edited) on_edited();
     };
     ntc->Bind(wxEVT_TEXT, [commit](wxCommandEvent&) { commit(); });
     ch->Bind(wxEVT_CHOICE, [commit](wxCommandEvent&) { commit(); });
+    bind_edit_session(ntc);
+    bind_edit_session(ch);
 }
 
 void PropertiesPanel::add_waveform_editor(syms::Component* comp) {
@@ -586,10 +464,12 @@ void PropertiesPanel::add_waveform_editor(syms::Component* comp) {
     auto shared_args = std::make_shared<std::vector<std::string>>(args);
     auto set_wave = [this, comp, type = spec.type, shared_args]() {
         if (rebuilding_) return;
+        start_edit_undo();
         comp->value_text = wave_text(type, *shared_args);
         doc_->dirty = true;
         if (on_edited) on_edited();
     };
+    bind_edit_session(ch);
 
     for (size_t i = 0; i < field_labels.size(); ++i) {
         auto* row = new wxBoxSizer(wxHORIZONTAL);
@@ -604,6 +484,7 @@ void PropertiesPanel::add_waveform_editor(syms::Component* comp) {
             (*shared_args)[i] = tc->GetValue().ToStdString();
             set_wave();
         });
+        bind_edit_session(tc);
     }
     card->Fit();
     host->Add(card, 0, wxALL, FromDIP(4));
@@ -614,6 +495,7 @@ void PropertiesPanel::add_waveform_editor(syms::Component* comp) {
         if (i < 0 || i >= int(types.size())) return;
         const std::string type = types[size_t(i)];
         if (type == "CUSTOM") return;
+        start_edit_undo();
         comp->value_text = wave_text(type, wave_defaults(type));
         doc_->dirty = true;
         if (on_edited) on_edited();
@@ -680,8 +562,15 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                     add_header("Net label");
                     add_text("Name", wxString::FromUTF8(doc_->labels[i].name),
                              [this, i](const wxString& v) {
-                                 if (i < int(doc_->labels.size()))
+                                 if (i < int(doc_->labels.size())) {
+                                     start_edit_undo();
                                      doc_->labels[i].name = v.ToStdString();
+                                     // Every other editor in this panel marks
+                                     // the document dirty; forgetting it here
+                                     // left the title bar without a "*" and
+                                     // the change unsaved-able on close.
+                                     doc_->dirty = true;
+                                 }
                              });
                     // font size (#7)
                     auto* row = new wxBoxSizer(wxHORIZONTAL);
@@ -733,14 +622,16 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                         wxString::Format("%d point(s)",
                                          int(doc_->wires[i].pts.size())));
                     sizer->Add(info, 0, wxALL, 4);
-                    auto* rm = new wxButton(
-                        this, wxID_ANY, whole ? "Delete wire" : "Delete segment");
+                    // The selection is per wire (as in Virtuoso): deleting a
+                    // selected segment removes the whole route, so the button
+                    // says "Delete wire" in both cases rather than promising
+                    // a segment delete it does not perform.
+                    auto* rm = new wxButton(this, wxID_ANY, "Delete wire");
                     sizer->Add(rm, 0, wxALL, 4);
-                    rm->Bind(wxEVT_BUTTON, [this, i, whole, seg](wxCommandEvent&) {
+                    rm->Bind(wxEVT_BUTTON, [this, i, seg](wxCommandEvent&) {
                         if (i < 0 || i >= int(doc_->wires.size())) return;
-                        if (!whole) {
-                            (void)seg; // segment deletion handled on the canvas
-                        }
+                        (void)seg;
+                        if (on_push_undo) on_push_undo();
                         doc_->wires.erase(doc_->wires.begin() + i);
                         doc_->dirty = true;
                         if (on_edited) on_edited();
@@ -791,17 +682,30 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                 GetSizer()->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP,
                                 FromDIP(4));
 
-                nm->Bind(wxEVT_TEXT, [this, old = c->ref, nm](wxCommandEvent&) {
-                    if (rebuilding_) return;
+                // Commit the rename when the field loses focus (or on Enter),
+                // NOT on every keystroke: renaming changes the document's
+                // identity, which rebuilds this panel -- committing mid-typing
+                // destroyed the very control the user was typing into after
+                // the first character. The rebuild is deferred so the control
+                // is not destroyed inside its own event handler.
+                auto commit_rename = [this, old = c->ref, nm](wxEvent&) {
+                    if (rebuilding_ || !nm) return;
                     std::string want = nm->GetValue().ToStdString();
                     if (want == old || want.empty()) return;
-                    std::string key = old;
-                    if (rename_component(key, nm->GetValue())) {
+                    if (rename_component(old, nm->GetValue())) {
                         sel_ = want;
                         doc_->dirty = true;
-                        if (on_selection_changed) on_selection_changed(want);
+                        CallAfter([this, want] {
+                            if (on_selection_changed) on_selection_changed(want);
+                        });
+                    } else {
+                        // Duplicate or invalid: put the old name back.
+                        nm->SetValue(wxString::FromUTF8(old));
                     }
-                });
+                };
+                nm->Bind(wxEVT_TEXT_ENTER, commit_rename);
+                nm->Bind(wxEVT_KILL_FOCUS, commit_rename);
+                bind_edit_session(nm);
                 if (ch)
                     ch->Bind(wxEVT_CHOICE, [this, ch](wxCommandEvent&) {
                         if (rebuilding_) return;
@@ -810,6 +714,7 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                             if (x.ref == sel_) cc = &x;
                         if (!cc) return;
                         wxString v = ch->GetString(ch->GetSelection());
+                        start_edit_undo();
                         cc->mirror_ref = (v == "(none)")
                                              ? std::string()
                                              : v.ToStdString();
@@ -824,6 +729,7 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                             Scroll(0, 0);
                         });
                     });
+                    bind_edit_session(ch);
             }
 
             // When this component is a copy of another, its value/parameters are
@@ -902,28 +808,15 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                 GetSizer()->Add(note, 0, wxALL, FromDIP(4));
             }
 
-            // Value selector for passives and the non-source blocks. Voltage
-            // and current sources are handled separately below (they carry DC
-            // and AC values, not a single "value").
-            if (!is_copy &&
-                (c->kind == Kind::R || c->kind == Kind::C ||
-                 c->kind == Kind::L || c->kind == Kind::D ||
-                 c->kind == Kind::OPAMP || c->kind == Kind::FDOPAMP ||
-                 c->kind == Kind::AMP || c->kind == Kind::E ||
-                 c->kind == Kind::G)) {
-                bool gain = (c->kind == Kind::OPAMP ||
-                             c->kind == Kind::FDOPAMP ||
-                             c->kind == Kind::AMP);
-                // Physical unit symbol (not the component name).
-                const char* un = "";
-                switch (c->kind) {
-                    case Kind::R: un = "\xCE\xA9"; break; // ohm
-                    case Kind::C: un = "F"; break;
-                    case Kind::L: un = "H"; break;
-                    default: un = ""; break;
-                }
-                add_value_row(gain ? "Gain" : "Value", &comp->value_text,
-                              gain ? std::string() : std::string(un));
+            // Value selector for the kinds that actually have one value.
+            // Voltage and current sources are handled separately below (they
+            // carry DC and AC values, not a single "value"), and a nullor, a
+            // transistor, a diode, a transformer or a coupling marker has no
+            // meaningful generic value at all.
+            if (!is_copy && syms::has_value(c->kind)) {
+                add_value_row(wxString::FromUTF8(syms::value_label(c->kind)),
+                              &comp->value_text,
+                              std::string(syms::value_unit(c->kind)));
             }
 
             // Independent V/I sources carry two typeable values, DC and AC.
@@ -955,7 +848,6 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                 names->Add("(none)");
                 for (const auto& cc : doc_->circuit.comps)
                     if (cc.kind == Kind::L) names->Add(wxString::FromUTF8(cc.ref));
-                int nL = int(names->GetCount());
 
                 auto add_link_row = [&](int which, const wxString& label) {
                     auto* row = new wxBoxSizer(wxHORIZONTAL);
@@ -972,16 +864,17 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
                     sizer->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
                     ch->Bind(wxEVT_CHOICE, [this, comp, which, ch](wxCommandEvent&) {
                         wxString v = ch->GetString(ch->GetSelection());
+                        start_edit_undo();
                         if (comp->links.size() < 2) comp->links.resize(2);
                         comp->links[which] =
                             (v == "(none)") ? std::string() : v.ToStdString();
                         doc_->dirty = true;
                         if (on_edited) on_edited();
                     });
+                    bind_edit_session(ch);
                 };
                 add_link_row(0, "Couples L:");
                 add_link_row(1, "with L:");
-                (void)nL;
 
                 auto* info = new wxStaticText(
                     this, wxID_ANY,
@@ -1015,6 +908,24 @@ void PropertiesPanel::refresh(Document* doc, const std::string& selection) {
     rebuilding_ = false;
 }
 
-void PropertiesPanel::on_analysis_changed(wxCommandEvent&) {}
+// ---------------------------------------------------------------------------
+// undo contract
+// ---------------------------------------------------------------------------
+// The document requires push_undo() *before* every mutation. The canvas
+// honors it per drag gesture; the panel honors it per field-edit session:
+// the first change after a control takes focus snapshots the document, and
+// the remaining keystrokes of that session ride along on the same step.
+
+void PropertiesPanel::start_edit_undo() {
+    if (field_undo_pushed_) return;
+    field_undo_pushed_ = true;
+    if (on_push_undo) on_push_undo();
+}
+
+void PropertiesPanel::bind_edit_session(wxWindow* w) {
+    w->Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent&) {
+        field_undo_pushed_ = false;
+    });
+}
 
 } // namespace envlp

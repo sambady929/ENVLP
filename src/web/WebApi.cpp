@@ -35,6 +35,33 @@ std::string unescape(const std::string& s) {
                 case 'n': o += '\n'; break;
                 case 't': o += '\t'; break;
                 case 'r': o += '\r'; break;
+                case 'u': {
+                    // \uXXXX: JSON.stringify emits these for control
+                    // characters; decode the code point as UTF-8.
+                    unsigned cp = 0;
+                    bool ok = true;
+                    for (int k = 0; k < 4 && i + 1 < s.size(); ++k) {
+                        char h = s[++i];
+                        unsigned v;
+                        if (h >= '0' && h <= '9') v = unsigned(h - '0');
+                        else if (h >= 'a' && h <= 'f') v = unsigned(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') v = unsigned(h - 'A' + 10);
+                        else { ok = false; break; }
+                        cp = cp * 16 + v;
+                    }
+                    if (!ok) { o += 'u'; break; }
+                    if (cp < 0x80) {
+                        o += char(cp);
+                    } else if (cp < 0x800) {
+                        o += char(0xC0 | (cp >> 6));
+                        o += char(0x80 | (cp & 0x3F));
+                    } else {
+                        o += char(0xE0 | (cp >> 12));
+                        o += char(0x80 | ((cp >> 6) & 0x3F));
+                        o += char(0x80 | (cp & 0x3F));
+                    }
+                    break;
+                }
                 default: o += c; break;
             }
         } else {
@@ -271,13 +298,19 @@ const char* envlp_run(const char* scx_text, const char* options_json) {
         std::vector<double> raw;
         for (double f : fr) {
             double w = 2.0 * M_PI * f;
+            // Evaluate both tracks first: a failure must drop the whole
+            // sample, never leave the frequency/magnitude/phase vectors
+            // out of step with each other.
+            double mg, phd;
             try {
-                pf.push_back(f);
-                pmag.push_back(syms::mag_db_at(cr.transfer, w));
-                raw.push_back(syms::phase_deg_at(cr.transfer, w));
+                mg = syms::mag_db_at(cr.transfer, w);
+                phd = syms::phase_deg_at(cr.transfer, w);
             } catch (...) {
-                pf.pop_back();
+                continue;
             }
+            pf.push_back(f);
+            pmag.push_back(mg);
+            raw.push_back(phd);
         }
         pph = unwrap(raw);
     } else if (cr.transfer.has_noise) {
