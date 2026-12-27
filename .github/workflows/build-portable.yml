@@ -6,9 +6,10 @@ name: build-portable
 # (macOS has no packaged GiNaC).
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Manual/on-demand only, like build.yml: the dependency names below move
+  # with the runner image (Ubuntu dropped webkit2gtk-4.0), and a permanently
+  # failing job on every push is noise, not signal. Run it from the Actions
+  # tab when you want the cross-platform proof.
   workflow_dispatch:
 
 jobs:
@@ -22,7 +23,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config \
-            libwxgtk3.2-dev libwebkit2gtk-4.0-dev \
+            libwxgtk3.2-dev libwebkit2gtk-4.1-dev \
             libginac-dev libcln-dev libgmp-dev \
             liblua5.4-dev
 

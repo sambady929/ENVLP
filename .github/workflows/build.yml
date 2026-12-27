@@ -5,10 +5,12 @@ name: build
 # to the matching GitHub Release.
 
 on:
+  # Deliberately NOT on every push to main: this workflow builds the whole
+  # MSYS2 stack from source (GiNaC/CLN included) and its runners race the
+  # mirror sync, so it failed and mailed on every commit. Run it by hand
+  # (Actions > build > Run workflow) or let a v* tag produce the release.
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -24,19 +26,28 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: >-
-            base-devel
-            git
-            mingw-w64-ucrt-x86_64-toolchain
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-lua
-            mingw-w64-ucrt-x86_64-gmp
-            mingw-w64-ucrt-x86_64-wxwidgets3.3-common
-            mingw-w64-ucrt-x86_64-wxwidgets3.3-common-libs
-            mingw-w64-ucrt-x86_64-wxwidgets3.3-msw
-            mingw-w64-ucrt-x86_64-wxwidgets3.3-msw-libs
+
+      # Installed here rather than through setup-msys2's install list: the
+      # ucrt64 mirrors do not all carry wxWidgets 3.3 at the same moment (a
+      # run failed on "target not found" for a package the local mirror has),
+      # so fall back to the 3.2 packages when 3.3 is not yet visible.
+      - name: Install toolchain and wxWidgets
+        run: |
+          pacman -S --needed --noconfirm \
+            base-devel git \
+            mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-cmake \
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
+            mingw-w64-ucrt-x86_64-lua mingw-w64-ucrt-x86_64-gmp
+          pacman -S --needed --noconfirm \
+              mingw-w64-ucrt-x86_64-wxwidgets3.3-common \
+              mingw-w64-ucrt-x86_64-wxwidgets3.3-common-libs \
+              mingw-w64-ucrt-x86_64-wxwidgets3.3-msw \
+              mingw-w64-ucrt-x86_64-wxwidgets3.3-msw-libs \
+          || pacman -S --needed --noconfirm \
+              mingw-w64-ucrt-x86_64-wxwidgets3.2-common \
+              mingw-w64-ucrt-x86_64-wxwidgets3.2-common-libs \
+              mingw-w64-ucrt-x86_64-wxwidgets3.2-msw \
+              mingw-w64-ucrt-x86_64-wxwidgets3.2-msw-libs
 
       # MSYS2 packages no GiNaC (and no CLN): build the symbolic dependencies
       # into the UCRT64 prefix -- the same path a local Windows build takes.
