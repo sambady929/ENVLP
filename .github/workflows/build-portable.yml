@@ -1,0 +1,75 @@
+name: build-portable
+
+# The same sources build on Linux and macOS as well as Windows. This workflow
+# proves it: it configures, builds and packages the app on both, using the
+# system packages where they exist and a locally built GiNaC where they do not
+# (macOS has no packaged GiNaC).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libwxgtk3.2-dev libwebkit2gtk-4.0-dev \
+            libginac-dev libcln-dev libgmp-dev \
+            liblua5.4-dev
+
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        working-directory: build
+        run: ctest --output-on-failure
+
+      - name: Package
+        run: bash tools/make_dist.sh --no-build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: envlp-linux
+          path: dist/*.tar.gz
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the dependencies
+        run: |
+          brew install cmake ninja pkg-config wxwidgets lua gmp
+
+      # Homebrew has GMP and Lua but neither CLN nor GiNaC, so build them into a
+      # local prefix -- the same path a macOS user takes.
+      - name: Build CLN + GiNaC
+        run: bash tools/build_deps.sh --prefix "$HOME/local/deps"
+
+      - name: Configure
+        run: >
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DENVLP_DEPS_PREFIX="$HOME/local/deps"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Package
+        run: bash tools/make_dist.sh --no-build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: envlp-macos
+          path: dist/*

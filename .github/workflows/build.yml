@@ -1,0 +1,80 @@
+name: build
+
+# The repository carries the source needed to build ENVLP plus a portable
+# Windows release. Pushing a v* tag produces ENVLP-win64.zip and attaches it
+# to the matching GitHub Release.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel
+            git
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-lua
+            mingw-w64-ucrt-x86_64-gmp
+            mingw-w64-ucrt-x86_64-wxwidgets3.3-common
+            mingw-w64-ucrt-x86_64-wxwidgets3.3-common-libs
+            mingw-w64-ucrt-x86_64-wxwidgets3.3-msw
+            mingw-w64-ucrt-x86_64-wxwidgets3.3-msw-libs
+
+      # MSYS2 packages no GiNaC (and no CLN): build the symbolic dependencies
+      # into the UCRT64 prefix -- the same path a local Windows build takes.
+      # (An earlier revision installed a nonexistent
+      # "mingw-w64-ucrt-x86_64-ginac" package, which failed every run at
+      # setup and could never have configured anyway.)
+      - name: Build GiNaC + CLN
+        run: bash tools/build_deps.sh --prefix /ucrt64
+
+      - name: Configure + build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      # Only a tagged build produces/attaches the portable release.
+      - name: Package portable build
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          # Sign if signing secrets are configured (SIGNING_PFX_BASE64 /
+          # SIGNING_PFX_PASSWORD). Without them the build is still packaged,
+          # just unsigned -- and Windows will warn on other machines.
+          $signArgs = @()
+          if ($env:SIGNING_PFX_BASE64) {
+            $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+            $signArgs = @("-Pfx", $pfx, "-Password", $env:SIGNING_PFX_PASSWORD)
+          }
+          powershell -ExecutionPolicy Bypass -File tools/make_portable.ps1 @signArgs
+          $dir = (Get-ChildItem dist -Directory | Select-Object -First 1).FullName
+          Compress-Archive -Path "$dir\*" -DestinationPath "ENVLP-win64.zip"
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ENVLP-win64.zip
+          generate_release_notes: true
