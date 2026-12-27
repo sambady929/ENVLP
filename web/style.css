@@ -126,7 +126,8 @@ kbd {
   position: relative; background: var(--surface);
   border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
 }
-#canvas { display: block; outline: none; cursor: crosshair; }
+#canvas { display: block; outline: none; cursor: crosshair; max-width: 100%;
+  max-height: 100%; }
 .hud {
   position: absolute; right: 8px; top: 6px; color: var(--dim); font-size: 11px;
   display: flex; gap: 10px; align-items: center; padding: 3px 8px;

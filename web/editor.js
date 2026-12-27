@@ -161,6 +161,13 @@ function resize() {
   draw();
 }
 window.addEventListener('resize', resize);
+// The canvas follows its own container, not just the window: an embedded
+// pane (WordPress iframe, a dragged gutter) can change size without firing
+// a window resize, and a stale inline width then covers neighbouring panels.
+if (typeof ResizeObserver !== 'undefined') {
+  const wrap = canvas().parentElement;
+  if (wrap) new ResizeObserver(() => resize()).observe(wrap);
+}
 
 /* ------------------------------------------------------------ rendering --- */
 function buildArt() {

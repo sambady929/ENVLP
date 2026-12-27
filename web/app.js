@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '181';
+const BUILD = '182';
 
 const $ = (id) => document.getElementById(id);
 let MODEL_LIB_TEXT = '';
@@ -1211,9 +1211,22 @@ function initGutters() {
   const plotPane = document.querySelector('.results-right');
   if (plotPane) root.style.setProperty('--plot-w', plotPane.getBoundingClientRect().width + 'px');
   try {
+    // Clamped on restore: a remembered width from a wider session (or a drag
+    // made before an embed shrank) must never push the fixed columns past
+    // the viewport -- that overflow is what let the canvas cover the panels.
+    const caps = {
+      '--palette-w': Math.max(140, Math.min(420, window.innerWidth * 0.38)),
+      '--dock-w': Math.max(200, Math.min(480, window.innerWidth * 0.42)),
+      '--plot-w': 560,
+      '--results-h': Math.max(90, window.innerHeight * 0.7),
+    };
     vars.forEach((v) => {
       const s = localStorage.getItem('envlp' + v);
-      if (s) root.style.setProperty(v, s);
+      if (!s) return;
+      const px = parseFloat(s);
+      if (!isFinite(px)) return;
+      const cap = caps[v] || Infinity;
+      root.style.setProperty(v, Math.min(px, cap) + 'px');
     });
   } catch (e) { /* private mode: no remembered sizes */ }
 

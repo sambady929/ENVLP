@@ -1228,12 +1228,15 @@ std::string hd_hand_dc_report(const Circuit& c) {
     o << "Hand DC analysis ("
       << (m.cascode ? "cascode current mirror" : "current mirror")
       << ", from the rails inward):\n";
-    o << "  " << hd_node_eq(m.supply) << " = VDD,   "
-      << hd_node_eq(m.ground) << " = 0\n";
     o << "  IREF = " << hd_ref_current(m) << "\n\n";
 
     if (!m.cascode) {
         o << "Reference leg:\n";
+        // Resolve the gate node first, so the device line below reads
+        // against a net that already carries its expression.
+        if (m.ref_src->kind == Kind::R)
+            o << "  " << hd_node_eq(m.nref) << " = VDD - IREF*"
+              << m.ref_src->ref << "\n";
         o << "  VGS(" << m.ref->ref << ") = " << hd_node_eq(m.nref) << "\n";
         o << "  IREF = 1/2*unCox*" << hd_wl(*m.ref) << "*(VGS("
           << m.ref->ref << ") - Vthn)^2\n";
@@ -1328,11 +1331,12 @@ std::string hd_hand_dc_latex(const Circuit& c) {
 
     std::ostringstream o;
     o << "\\text{Hand DC analysis (from the rails inward)}\n";
-    o << vn(m.supply) << "=V_{DD},\\qquad " << vn(m.ground) << "=0\n";
     o << "I_{REF}=" << ref_latex() << "\n";
 
     if (!m.cascode) {
         o << "\\text{Reference leg}\n";
+        if (m.ref_src->kind == Kind::R)
+            o << vn(m.nref) << "=V_{DD}-I_{REF}" << nm(m.ref_src->ref) << "\n";
         o << "V_{GS," << nm(m.ref->ref) << "}=" << vn(m.nref) << "\n";
         o << "I_{REF}=\\frac{1}{2}\\mu_n C_{ox}" << wl(*m.ref)
           << "\\left(V_{GS," << nm(m.ref->ref) << "}-V_{thn}\\right)^2\n";

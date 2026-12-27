@@ -1,10 +1,10 @@
-<!DOCTYPE html>
+ï»¿<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ENVLP — symbolic circuit analyser</title>
-<link rel="stylesheet" href="style.css?v=181">
+<title>ENVLP â€” symbolic circuit analyser</title>
+<link rel="stylesheet" href="style.css?v=182">
 <script>
   // Must be set *before* the MathJax bundle loads: the bundle augments this
   // object at startup, and assigning it afterwards replaces MathJax's own.
@@ -35,10 +35,10 @@
   <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
   <button id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
   <button id="btn-open" class="ghost"
-          title="Open an ENVLP .envlp, a legacy .scx sheet, or an LTspice .asc schematic">Open…</button>
+          title="Open an ENVLP .envlp, a legacy .scx sheet, or an LTspice .asc schematic">Openâ€¦</button>
   <button id="btn-save" class="ghost">Save .envlp</button>
   <button id="btn-export" class="ghost">Export image</button>
-  <button id="btn-examples" class="ghost">Examples…</button>
+  <button id="btn-examples" class="ghost">Examplesâ€¦</button>
   <a id="btn-positivefb" class="linkbtn" href="https://positivefb.com" target="_blank"
      rel="noopener">PositiveFB</a>
   <input type="file" id="file" accept=".envlp,.xml,.scx,.asc,.txt" hidden>
@@ -113,9 +113,9 @@
             <option value="nichols">Nichols</option>
             <option value="noise">Noise</option>
           </select>
-          <button id="save-html" class="ghost">Save HTML…</button>
-          <button id="save-png" class="ghost">Save PNG…</button>
-          <button id="save-py" class="ghost">Save Python…</button>
+          <button id="save-html" class="ghost">Save HTMLâ€¦</button>
+          <button id="save-png" class="ghost">Save PNGâ€¦</button>
+          <button id="save-py" class="ghost">Save Pythonâ€¦</button>
         </div>
         <div id="plot"></div>
       </div>
@@ -157,13 +157,13 @@
       <label for="out_p" data-kinds="Differential">out+</label>
       <input id="out_p" placeholder="outp" data-kinds="Differential">
 
-      <label for="out_n" data-kinds="Differential">out-</label>
+      <label for="out_n" data-kinds="Differential">outâˆ’</label>
       <input id="out_n" placeholder="outn" data-kinds="Differential">
 
       <label for="port_p" data-kinds="Differential">in+</label>
       <input id="port_p" placeholder="vin" data-kinds="Differential">
 
-      <label for="port_n" data-kinds="Differential">in-</label>
+      <label for="port_n" data-kinds="Differential">inâˆ’</label>
       <input id="port_n" placeholder="vcm" data-kinds="Differential">
 
       <label for="probe" data-kinds="LoopGain">ref. amplifier</label>
@@ -242,11 +242,11 @@
         <label for="vthp">Vthp (V)</label>
         <input id="vthp" value="0.6" title="PMOS threshold voltage">
 
-        <label for="uncox" data-mode="square">uN*Cox (A/V²)</label>
+        <label for="uncox" data-mode="square">uN*Cox (A/VÂ²)</label>
         <input id="uncox" value="200e-6" data-mode="square"
                title="NMOS transconductance parameter (square law)">
 
-        <label for="upcox" data-mode="square">uP*Cox (A/V²)</label>
+        <label for="upcox" data-mode="square">uP*Cox (A/VÂ²)</label>
         <input id="upcox" value="100e-6" data-mode="square"
                title="PMOS transconductance parameter (square law)">
 
@@ -267,7 +267,7 @@
 </main>
 
 <footer>
-  The solver is ENVLP's C++ core compiled to WebAssembly — the schematic and
+  The solver is ENVLP's C++ core compiled to WebAssembly â€” the schematic and
   every analysis run in your browser; nothing is uploaded.
 </footer>
 
@@ -288,11 +288,11 @@
     <h3>Getting started</h3>
     <ol>
       <li><b>Place and wire.</b> Click a part in the palette (or press its
-        letter: R C L V B M Q D O T K …), then click the canvas. Space rotates
+        letter: R C L V B M Q D O T K â€¦), then click the canvas. Space rotates
         what you are placing, Shift+Space flips it, Esc cancels. Press W and
         click pin to pin for a wire: landing on another wire's end joins them,
         landing mid-wire leaves a junction dot, and moving a part carries its
-        wires. Name nets with N. Ground the circuit — at least one GND is
+        wires. Name nets with N. Ground the circuit â€” at least one GND is
         required; the supply rail (VDD) is optional and its voltage is an
         operating-point setting, not a value on the symbol.</li>
 
@@ -304,9 +304,9 @@
       <li><b>Tune the parts.</b> Click a part to edit its value, its model
         parameters and its copies (see below).</li>
 
-      <li><b>Open existing work.</b> <b>Open…</b> reads ENVLP <code>.envlp</code>,
+      <li><b>Open existing work.</b> <b>Openâ€¦</b> reads ENVLP <code>.envlp</code>,
         legacy <code>.scx</code> and LTspice <code>.asc</code> sheets;
-        <b>Examples…</b> loads the bundled circuits; <b>Save .envlp</b> writes
+        <b>Examplesâ€¦</b> loads the bundled circuits; <b>Save .envlp</b> writes
         the canonical format back.</li>
     </ol>
 
@@ -317,13 +317,13 @@
       inductance for passives; Rout, Cin, Cout and Rin for amplifiers. Each
       parameter has two switches:</p>
     <ul>
-      <li><b>on</b> — include it in the netlist. Off means the ideal device:
+      <li><b>on</b> â€” include it in the netlist. Off means the ideal device:
         parasitics stay stored but out of the math, so adding one never
         destroys a tuned sheet and removing one restores the ideal case.</li>
-      <li><b>show</b> — print the value on the canvas beside the part.</li>
+      <li><b>show</b> â€” print the value on the canvas beside the part.</li>
     </ul>
     <p>Copies multiply a device with mirror bookkeeping, so a four-unit copy
-      reports as 4× the unit's gm (and its noise follows the same ratio).</p>
+      reports as 4Ã— the unit's gm (and its noise follows the same ratio).</p>
     <p class="note">Drag the thin dividers between the panels to resize
       them.</p>
   </section>
@@ -331,16 +331,16 @@
   <section class="htab" data-tab="shortcuts" hidden>
     <h3>Keyboard shortcuts</h3>
     <table class="keys">
-      <tr><td><kbd>R</kbd> <kbd>C</kbd> <kbd>L</kbd> · <kbd>V</kbd> <kbd>B</kbd></td><td>resistor, capacitor, inductor · voltage source, current source</td></tr>
-      <tr><td><kbd>M</kbd> · <kbd>Q</kbd></td><td>N-MOSFET / NPN — press again for the P-channel device</td></tr>
-      <tr><td><kbd>D</kbd> <kbd>O</kbd> <kbd>T</kbd> <kbd>K</kbd></td><td>diode · op-amp · transformer · coupled inductors</td></tr>
-      <tr><td><kbd>G</kbd> · <kbd>Shift+G</kbd></td><td>ground · supply rail (VDD)</td></tr>
-      <tr><td><kbd>I</kbd> · <kbd>W</kbd> · <kbd>N</kbd></td><td>component menu · wire tool · place net labels</td></tr>
-      <tr><td><kbd>Space</kbd> · <kbd>Shift+Space</kbd> · <kbd>Ctrl+Space</kbd></td><td>rotate 90° · flip horizontally · flip vertically (while wiring: swap the route)</td></tr>
-      <tr><td><kbd>F</kbd> · <kbd>F7</kbd> · <kbd>Del</kbd> · <kbd>Esc</kbd></td><td>fit view · dot grid · delete selection · cancel</td></tr>
+      <tr><td><kbd>R</kbd> <kbd>C</kbd> <kbd>L</kbd> Â· <kbd>V</kbd> <kbd>B</kbd></td><td>resistor, capacitor, inductor Â· voltage source, current source</td></tr>
+      <tr><td><kbd>M</kbd> Â· <kbd>Q</kbd></td><td>N-MOSFET / NPN â€” press again for the P-channel device</td></tr>
+      <tr><td><kbd>D</kbd> <kbd>O</kbd> <kbd>T</kbd> <kbd>K</kbd></td><td>diode Â· op-amp Â· transformer Â· coupled inductors</td></tr>
+      <tr><td><kbd>G</kbd> Â· <kbd>Shift+G</kbd></td><td>ground Â· supply rail (VDD)</td></tr>
+      <tr><td><kbd>I</kbd> Â· <kbd>W</kbd> Â· <kbd>N</kbd></td><td>component menu Â· wire tool Â· place net labels</td></tr>
+      <tr><td><kbd>Space</kbd> Â· <kbd>Shift+Space</kbd> Â· <kbd>Ctrl+Space</kbd></td><td>rotate 90Â° Â· flip horizontally Â· flip vertically (while wiring: swap the route)</td></tr>
+      <tr><td><kbd>F</kbd> Â· <kbd>F7</kbd> Â· <kbd>Del</kbd> Â· <kbd>Esc</kbd></td><td>fit view Â· dot grid Â· delete selection Â· cancel</td></tr>
       <tr><td><kbd>Enter</kbd></td><td>end the wire being drawn</td></tr>
-      <tr><td><kbd>U</kbd> / <kbd>Shift+U</kbd> · <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>undo / redo</td></tr>
-      <tr><td><kbd>Ctrl+Enter</kbd> · <kbd>F1</kbd> / <kbd>?</kbd></td><td>run the analysis · this help</td></tr>
+      <tr><td><kbd>U</kbd> / <kbd>Shift+U</kbd> Â· <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>undo / redo</td></tr>
+      <tr><td><kbd>Ctrl+Enter</kbd> Â· <kbd>F1</kbd> / <kbd>?</kbd></td><td>run the analysis Â· this help</td></tr>
     </table>
     <p class="note">Shortcuts are ignored while you are typing in a field.</p>
   </section>
@@ -355,7 +355,7 @@
 
       <dt>AC (small-signal)</dt>
       <dd>Every independent source excited with its own AC value and the
-        responses superposed — so there is no <i>in</i> field.</dd>
+        responses superposed â€” so there is no <i>in</i> field.</dd>
 
       <dt>DC operating point</dt>
       <dd>The large-signal bias, reported from the rails inward: node voltages
@@ -372,7 +372,7 @@
         report gives asymptotic gain, return ratio, feedback factor and
         closed-loop gain.</dd>
 
-      <dt>Short-circuit current · Input impedance · Output impedance</dt>
+      <dt>Short-circuit current Â· Input impedance Â· Output impedance</dt>
       <dd>The output current into a short; the impedance seen by the input
         source; the impedance looking back into the output with every source
         off. Each needs only the one port it measures.</dd>
@@ -384,7 +384,7 @@
 
       <dt>Differential (Adm / Acm / CMRR)</dt>
       <dd>Differential gain, common-mode gain and rejection of a differential
-        pair: an in+/in- port driving a two-node output port.</dd>
+        pair: an in+/inâˆ’ port driving a two-node output port.</dd>
 
       <dt>Transient</dt>
       <dd>The time-domain waveform (backward Euler). Linear first- and
@@ -398,10 +398,10 @@
       one dropped. The knobs live in <i>negligible terms</i> under the
       analysis options:</p>
     <ul>
-      <li><b>Component value threshold</b> — a series or parallel pair
+      <li><b>Component value threshold</b> â€” a series or parallel pair
         collapses when one element is this many times the other (10 = 20 dB:
         a 10k parallel with a 1k reports as the 1k).</li>
-      <li><b>Pole / zero threshold</b> — poles and zeros beyond this multiple
+      <li><b>Pole / zero threshold</b> â€” poles and zeros beyond this multiple
         of the reference are dropped, and anything above the top of the sweep
         goes too; <b>Reference</b> picks the dominant pole/zero or the
         unity-gain bandwidth.</li>
@@ -418,22 +418,22 @@
       switch, SPDT, T-gate and comparator symbols, shapes (circle, rectangle,
       triangle, diamond, pin, dot) and free text notes. Shapes sit on a
       background or foreground layer and can be re-ordered. The electrically
-      live building blocks — summing junction and multiplier — live in the
+      live building blocks â€” summing junction and multiplier â€” live in the
       Components tab alongside the parts.</p>
 
     <h3>Opening and importing</h3>
-    <p><b>Open…</b> brings over LTspice <code>.asc</code> sheets: parts
+    <p><b>Openâ€¦</b> brings over LTspice <code>.asc</code> sheets: parts
       (values and device sizes), wires, net labels, ground flags, and the
       first sheet's <code>.ac</code> sweep and <code>.op</code> request.
-      Anything ENVLP cannot carry — unsupported symbols (JFETs, switches,
+      Anything ENVLP cannot carry â€” unsupported symbols (JFETs, switches,
       potentiometers), other directives (<code>.meas</code>, <code>.dc</code>,
-      model files), sheets past the first — is listed after the import instead
+      model files), sheets past the first â€” is listed after the import instead
       of being dropped silently. The four-pin MOSFET bulk lead ties to its
       source, as discrete designs do.</p>
 
     <h3>Plotting and exporting</h3>
     <p>The plot pane switches between time, Bode, Nyquist, Nichols and noise
-      traces. <b>Save HTML…</b>, <b>Save PNG…</b> and <b>Save Python…</b>
+      traces. <b>Save HTMLâ€¦</b>, <b>Save PNGâ€¦</b> and <b>Save Pythonâ€¦</b>
       write the plot as a standalone page, an image, or a runnable sympy /
       numpy / plotly script; <b>Export image</b> writes the schematic
       itself as SVG, PNG or JPG framed to the parts. The values table copies
@@ -507,9 +507,9 @@
   </div>
 </dialog>
 
-<script src="envlp.js?v=181"></script>
-<script src="editor.js?v=181"></script>
-<script src="app.js?v=181"></script>
+<script src="envlp.js?v=182"></script>
+<script src="editor.js?v=182"></script>
+<script src="app.js?v=182"></script>
 </body>
 </html>
 
