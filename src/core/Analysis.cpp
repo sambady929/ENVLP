@@ -1679,9 +1679,14 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                       return a.second > b.second;
                   });
         std::ostringstream t, x;
-        t << "DC operating point (subthreshold device present)\n";
+        // Back-of-the-envelope style: no section labels, no annotations on
+        // the equations -- the layout (symbolic first, evaluated numbers
+        // after, detail last) carries the structure, blank lines do the
+        // separating. A whiteboard does not write "[network relation]"
+        // next to its own KCL.
+        t << "DC operating point\n";
         t << "----------------------------------------\n";
-        x << "\\text{DC op point (subthreshold present)}\n";
+        x << "\\text{DC operating point}\n";
 
         // The presentation solve: every MOSFET stamped as an ideal current
         // source I(<ref>), so each node voltage comes out linear in the
@@ -1709,9 +1714,9 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         // The equations come FIRST -- they are the answer's form, not its
         // footnote. The weak-inversion law fixes each I(<ref>); the output
         // node's network relation shows where V(out) comes from. Both tabs
-        // get every line together (single-pass rendering).
-        t << "\nEquations:\n";
-        x << "\\text{Equations}\n";
+        // get every line together (single-pass rendering). No section
+        // header: the equations speak for themselves.
+        t << "\n";
         for (const auto& op : region_nr.mos) {
             if (op.region != MosRegion::Subthreshold) continue;
             const Component* mc = c.find(op.ref);
@@ -1730,22 +1735,21 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
               << ") = I0*exp((Vgs - " << th
               << ")/(n*Vt))*(1 - exp(-Vds/Vt)),\n"
               << "      I0 = uCox*(W/L)*(" << op.ref << ")*(n*Vt)^2 = "
-              << eng::format_si(i0, 4) << " A   [weak inversion]\n";
+              << eng::format_si(i0, 4) << " A\n";
             x << "\\text{" << op.ref << ": }I(" << op.ref
               << ")=I_0\\,e^{(V_{GS}-" << th
               << ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
               << ",\\;\\mathrm{where}\\;I_0=\\mu C_{ox}(W/L)_{\\mathrm{"
               << op.ref << "}}(nV_t)^2=" << sci_latex(i0)
-              << "\\;\\mathrm{A}\\;\\text{[weak inversion]}\n";
+              << "\\;\\mathrm{A}\n";
         }
         if (have_net) {
             auto oit = net.node_v_td.find(out_node);
             if (oit != net.node_v_td.end()) {
                 t << "  V(" << out_node << ") = " << pretty(oit->second)
-                  << "   [network relation]\n";
+                  << "\n";
                 x << "V_{\\mathrm{" << out_node << "}}="
-                  << to_latex(oit->second)
-                  << "\\;\\text{[network relation]}\n";
+                  << to_latex(oit->second) << "\n";
             }
         } else {
             t << "  (network relations unavailable: the presentation solve "
@@ -1765,8 +1769,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                 if (kv.first == out_node) continue;
                 if (GiNaC::is_a<GiNaC::symbol>(kv.second)) continue;
                 if (!any_other) {
-                    ot << "\nOther node relations:\n";
-                    ox << "\\text{Other node relations}\n";
+                    ot << "\n";
                     any_other = true;
                 }
                 ot << "  V(" << kv.first << ") = " << pretty(kv.second)
@@ -1779,9 +1782,10 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
 
         // --- the evaluated numbers -----------------------------------------
         // The operating point the equations above describe: (a) the current
-        // through each transistor, (b) the output voltage.
-        t << "\nOperating point (evaluated):\n";
-        x << "\\text{Operating point (evaluated)}\n";
+        // through each transistor, (b) the output voltage. No header -- the
+        // numbers follow the equations they close, which is where a hand
+        // sheet puts them.
+        t << "\n";
         for (const auto& op : region_nr.mos) {
             char b[128];
             std::snprintf(b, sizeof(b), "  I(%s) = %.5g A\n",
@@ -1819,9 +1823,8 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
 
         // --- the full numeric operating point ------------------------------
         // The closure table: every node rails-inward and every device. This
-        // is detail, not the headline; it comes last.
-        t << "\nFull numeric operating point:\n";
-        x << "\\text{Full numeric operating point}\n";
+        // is detail, not the headline; it comes last, unlabelled.
+        t << "\n";
         for (const auto& nv : nodes) {
             t << "  V(" << nv.first << ") = " << eng::format_si(nv.second, 6)
               << " V\n";
@@ -1832,8 +1835,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
               << "\\;\\mathrm{V}\n";
         }
         if (!region_nr.mos.empty() || !region_nr.bjt.empty()) {
-            t << "\nDevice operating points:\n";
-            x << "\\text{Devices}\n";
+            t << "\n";
         }
         for (const auto& op : region_nr.mos) {
             char b[256];
