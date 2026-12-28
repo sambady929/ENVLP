@@ -243,10 +243,18 @@ Metrics compute_metrics(const AnalysisResult& r) {
     Metrics m;
     char buf[96];
 
-    // Normalize H(s) = num/den ONCE. `normal()` is a full gcd over the dense
-    // symbolic rational and costs ~10 ms here; doing it per scan point (400 of
-    // them) made the report take seconds.
-    ex H = r.num_raw / r.den_raw;
+    // The reported numbers must agree with the SYMBOLIC forms printed
+    // beside them: when the low-entropy pass produced polynomials, measure
+    // THOSE -- a term small enough to be dropped from the printed
+    // K = -R1*gm_M1 is not allowed to keep showing up in its own dB value
+    // (the raw transfer function still carried ro's 1% load while the
+    // report claimed unity next to it). Fall back to the raw rational when
+    // no pruned polynomials exist.
+    ex Hraw = r.num_raw / r.den_raw;
+    if (!GiNaC::is_a<GiNaC::numeric>(Hraw)) Hraw = Hraw.normal();
+    ex H = (!r.pruned.num_poly.is_zero() && !r.pruned.den_poly.is_zero())
+               ? r.pruned.num_poly / r.pruned.den_poly
+               : Hraw;
     if (!GiNaC::is_a<GiNaC::numeric>(H)) H = H.normal();
     NumericEvaluator He(H, r.params);
     auto mag_db = [&](double omega) {
