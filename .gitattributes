@@ -1,0 +1,5 @@
+# Shell scripts must carry LF endings: Linux CI runners (and any POSIX bash)
+# reject CRLF -- "set -euo pipefail\r" dies as an invalid option name before
+# the first real command. Enforce it in the repo, not per-file luck.
+*.sh text eol=lf
+*.awk text eol=lf
