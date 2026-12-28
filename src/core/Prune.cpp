@@ -67,6 +67,19 @@ Pruned prune_low_entropy(const ex& num, const ex& den, ParamTable& params,
         return e;
     };
 
+    // A transfer with an identically-zero numerator (a perfectly balanced
+    // circuit -- e.g. the common-mode response of a matched FDA -- where the
+    // +drive and -drive responses cancel exactly) has no dominant term to
+    // rank against; the ranking would divide by the zero magnitude. Report
+    // the zero directly.
+    if (num.expand().is_zero()) {
+        Pruned Z;
+        Z.text = "0";
+        Z.latex = "0";
+        Z.exact = true;
+        return Z;
+    }
+
     LowEntropy first = low_entropy(num, den, params, lo);
     Pruned R = convert(first);
     if (!opts.prune) return R;

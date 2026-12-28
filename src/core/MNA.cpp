@@ -1246,20 +1246,43 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
             break;
         }
         case Kind::FDOPAMP: {
-            // fully differential: v(out+)-v(out-) = A*(v(in+)-v(in-)); A symbolic.
-            // The output is ONE floating branch between out+ and out- (a
-            // single branch current), not two grounded sources: stamping
-            // each output against ground pinned the common mode to A*vid and
-            // broke any load referenced to ground on out-.
+            // Fully differential op-amp: v(out+) = +A/2*(v(in+)-v(in-)),
+            // v(out-) = -A/2*(v(in+)-v(in-)), A symbolic. Each output is a
+            // grounded dependent source at half the differential swing --
+            // what the Vcm/CMFB pin of a real part does (the outputs centre
+            // on ground). An earlier single floating VCVS left the output
+            // common mode undefined: every such circuit was singular
+            // (det = 0), which surfaced as a divide by zero in the
+            // differential analysis and arbitrary single-ended answers in
+            // the transfer function. Loads between the outputs still see
+            // the full differential swing; each load to ground sees its own
+            // half, drawn from that output's source.
             ex gain = amp_gain(sys.params, c);
             ex gbw = amp_gbw(sys.params, c);
             int ip = idx(nd[0]), im = idx(nd[1]);
             int op = idx(nd[2]), on = idx(nd[3]);
-            int k = sys.branch_idx.at(branch_key(c.ref, ""));
-            // i_k flows out+ -> out-; row k: v(op) - v(on) = gain*(v(ip)-v(im)).
-            stamp_branch(op, on, k);
-            if (ip >= 0) sys.Y(k, ip) -= gain;
-            if (im >= 0) sys.Y(k, im) += gain;
+            // Each output is a grounded dependent source at +/-A/2*v(id):
+            // row "op": v(op) = +gain/2*(v(ip)-v(im)); row "on" mirrors it.
+            // (An earlier single floating VCVS left the output common mode
+            // undefined; adding a second constraint between the same node
+            // pair only moved the singularity -- the two outputs share their
+            // branch-current null space. Grounded half-swing sources are what
+            // the Vcm/CMFB pin does in a real part, and they make every such
+            // circuit well posed.)
+            int kp = sys.branch_idx.at(branch_key(c.ref, "op"));
+            if (op >= 0) {
+                sys.Y(op, kp) += 1;
+                sys.Y(kp, op) += 1;
+            }
+            if (ip >= 0) sys.Y(kp, ip) -= gain / 2;
+            if (im >= 0) sys.Y(kp, im) += gain / 2;
+            int kn = sys.branch_idx.at(branch_key(c.ref, "on"));
+            if (on >= 0) {
+                sys.Y(on, kn) += 1;
+                sys.Y(kn, on) += 1;
+            }
+            if (ip >= 0) sys.Y(kn, ip) += gain / 2;
+            if (im >= 0) sys.Y(kn, im) -= gain / 2;
             // The amplifier's own parasitics (off by default): the
             // differential input impedance and capacitance, and the
             // differential output impedance and capacitance (between the two
@@ -1273,14 +1296,15 @@ MnaSystem build_mna(const Circuit& cin, const std::string& input_ref,
                 stamp_adm(op, on, ex(1) / reg_param(sys.params, c, "Rout"));
             if (!dc_mode && c.param_enabled("Cout") && op >= 0 && on >= 0)
                 stamp_cap(op, on, reg_param(sys.params, c, "Cout"));
-            // GBW: add the dominant pole (s/w0)*(v(op) - v(on)) to row k, so
-            // (1 + s*A/GBW)*(v(op)-v(on)) = A*vid. `gbw` is already the
+            // GBW: each source carries the same dominant pole, so
+            // (1 + s*A/GBW)*v(out+) = +A/2*vid and its mirror -- the loop
+            // gain A(s)*beta comes out unchanged. `gbw` is already the
             // *angular* gain-bandwidth (rad/s) -- amp_gbw registers
             // 2*pi*GBW_Hz -- so the extra 2*pi here double-counted it and
             // folded 1/(2*pi) into the printed coefficient.
             if (c.param_enabled("GBW") && c.param_estimate("GBW") > 0.0) {
-                if (op >= 0) sys.Y(k, op) += s * gain / gbw;
-                if (on >= 0) sys.Y(k, on) -= s * gain / gbw;
+                if (op >= 0) sys.Y(kp, op) += s * gain / gbw;
+                if (on >= 0) sys.Y(kn, on) += s * gain / gbw;
             }
             break;
         }

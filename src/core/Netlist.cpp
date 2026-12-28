@@ -262,16 +262,19 @@ int branch_count(Kind k) {
         case Kind::GM:
         case Kind::NULLOR:
         case Kind::CCCS:
-        case Kind::FDOPAMP:
         case Kind::BSUM:
         case Kind::BMUL: return 1;
         // Two branch unknowns, matching branch_suffixes -- the count must
         // agree with the suffix list or the allocation and the API disagree:
         // T carries one branch per winding ("p","n"); a CCVS needs one
         // branch to short the input port (the control current) and a second
-        // floating branch for the output.
+        // floating branch for the output. The fully differential op-amp
+        // drives each output against ground ("op"/"on") at +/-A/2*v(id):
+        // that is what its Vcm/CMFB pin does, and a single floating VCVS
+        // cannot express it -- the output common mode would be undefined.
         case Kind::T:
-        case Kind::CCVS: return 2;
+        case Kind::CCVS:
+        case Kind::FDOPAMP: return 2;
         default: return 0;
     }
 }
@@ -279,6 +282,7 @@ int branch_count(Kind k) {
 std::vector<std::string> branch_suffixes(Kind k) {
     if (k == Kind::T) return {"p", "n"};
     if (k == Kind::CCVS) return {"s", "o"};
+    if (k == Kind::FDOPAMP) return {"op", "on"};
     return {""};
 }
 
