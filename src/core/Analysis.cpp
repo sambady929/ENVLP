@@ -5591,21 +5591,21 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
 // dispatch
 // ---------------------------------------------------------------------------
 
-// The large-signal bias determines the small-signal parameters. In
-// square-law mode gm seeding always runs (the small-signal model otherwise
-// uses the component's gm estimate, which for a freshly placed device is
-// just the 1 mS default). With the "bias from DC operating point" option
-// (spec.bias_from_dc) the same solve also seeds ro, the DC-derived Cgs and
-// the BJT gm -- in every mode, and respecting each component's parameter
-// switches: a parasitic the component carries switched off stays ideal.
-// Explicit values are always left alone: they are deliberate overrides.
+// Substituting ANY small-signal parameter is opt-in. With "bias devices
+// from DC operating point" (spec.bias_from_dc) OFF, the analysis uses the
+// components' own stored parameters -- no silent replacement of gm/ro/Cgs
+// in any mode, ever. With it ON, a numeric DC solve seeds gm, ro, the
+// DC-derived Cgs and the BJT gm, announces every substitution in the
+// report, and respects each component's parameter switches: a parasitic
+// switched off stays ideal. Explicit values are always left alone: they
+// are deliberate overrides.
 Circuit apply_dc_bias_to_small_signal(const Circuit& cin,
                                       const AnalysisSpec& spec,
                                       std::string& note) {
     note.clear();
     Circuit c = cin;
+    if (!spec.bias_from_dc) return c;
     const bool square = spec.tech.dc_mode == DcMode::SquareLaw;
-    if (!square && !spec.bias_from_dc) return c;
 
     MosModel nm, pm;
     if (spec.has_lib_models) {

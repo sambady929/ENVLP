@@ -691,13 +691,18 @@ void roots_from_factors(const std::vector<Factor>& factors, ParamTable& pt,
                 r.omega = 1.0 / r.tau;
                 r.f_hz = r.omega / (2.0 * M_PI);
             }
-            r.omega_expr = (c0 / c1).normal();
+            // The pole expression carries the SAME factoring as its label:
+            // a single-pole RC constant reads R1*(Cds + C1), never the
+            // expanded Cds*R1 + R1*C1 -- showing the time constant is the
+            // whole point of printing the pole symbolically at all.
+            ex tau_f = factor_common_impl(tau_ex);
+            if (!tau_f.is_zero()) r.omega_expr = (ex(1) / tau_f).normal();
+            else                  r.omega_expr = (c0 / c1).normal();
             if (is_a<GiNaC::mul>(tau_ex) || is_a<GiNaC::add>(tau_ex) ||
                 is_parallel(tau_ex)) {
                 // factor common terms so a pole reads as "(Rd||ro)*(Cgd+CL)"
-                ex lab = factor_common_impl(tau_ex);
-                r.label = pretty(lab);
-                r.latex_label = to_latex_cdot(lab);
+                r.label = pretty(tau_f);
+                r.latex_label = to_latex_cdot(tau_f);
             }
             out.push_back(r);
         } else if (deg >= 2) {
