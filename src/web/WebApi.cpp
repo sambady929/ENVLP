@@ -311,6 +311,12 @@ const char* envlp_run(const char* scx_text, const char* options_json) {
     } catch (const std::exception& e) {
         return fail(e.what());
     }
+    // A sheet whose wires contradict their declared pin nets still solves
+    // (declared pins are authoritative, per the documented contract), but
+    // the contradiction must never be silent again -- it leads the report
+    // where the reader will see it.
+    if (!doc.resolve_warning.empty())
+        cr.report = "note: " + doc.resolve_warning + "\n" + cr.report;
 
     // The plotted curve, when the card produced a transfer function.
     std::vector<double> pf, pmag, pph;

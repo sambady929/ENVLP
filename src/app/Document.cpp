@@ -1430,12 +1430,15 @@ syms::Circuit Document::resolved(std::string& err) const {
     }
 
     // A wire bound at BOTH ends to pins whose declared nets DIFFER is a
-    // contradiction the sheet cannot resolve by labels alone -- and solving
-    // it silently is how a mislabeled drain became a floating node reading
-    // Id = 0 exactly. Declared pins stay the electrical truth (the drawn
-    // connection does not rewrite them); the contradiction is an error the
-    // author must fix: rename one pin's net, or redraw the wire. Ground
-    // spellings ("0"/"GND"/"ground") are equivalents, not conflicts.
+    // contradiction in the sheet. Declared pins stay the electrical truth
+    // (the drawn connection does not rewrite them -- that is the documented
+    // contract, and rewriting is how terminal names used to leak into nets),
+    // but staying SILENT once turned a mislabeled drain into a floating node
+    // reading Id = 0 exactly. Resolution therefore succeeds and the
+    // contradiction is reported as a warning the caller can surface, naming
+    // the wire, both pins and both nets. Ground spellings (0/GND/ground)
+    // are equivalents, not conflicts.
+    resolve_warning.clear();
     {
         auto comp_index = [&](const std::string& ref) -> int {
             for (size_t i = 0; i < out.comps.size(); ++i)
@@ -1443,6 +1446,7 @@ syms::Circuit Document::resolved(std::string& err) const {
             return -1;
         };
         for (const auto& w : wires) {
+            if (resolve_warning_found) break;
             if (w.a.kind != WireEnd::Kind::Pin ||
                 w.b.kind != WireEnd::Kind::Pin)
                 continue;
@@ -1460,15 +1464,16 @@ syms::Circuit Document::resolved(std::string& err) const {
                 return pi >= 0 && pi < int(pn.size()) ? pn[pi]
                                                       : std::to_string(pi + 1);
             };
-            err = "wire '" + w.id + "' connects " + out.comps[ca].ref + "." +
-                  pin_label(out.comps[ca], w.a.pin) +
-                  " (net '" + na + "') and " + out.comps[cb].ref + "." +
-                  pin_label(out.comps[cb], w.b.pin) +
-                  " (net '" + nb + "'): conflicting net labels -- the two "
-                  "pins solve as separate islands. Rename one pin's net to "
-                  "match the other, or delete the wire and redraw it.";
-            syms::Circuit empty;
-            return empty;
+            resolve_warning =
+                "wire '" + w.id + "' connects " + out.comps[ca].ref + "." +
+                pin_label(out.comps[ca], w.a.pin) + " (net '" + na +
+                "') and " + out.comps[cb].ref + "." + pin_label(out.comps[cb],
+                                                                w.b.pin) +
+                " (net '" + nb +
+                "'): conflicting net labels -- the two pins solve as separate "
+                "islands. Rename one pin's net to match the other, or delete "
+                "the wire and redraw it.";
+            resolve_warning_found = true;
         }
     }
 

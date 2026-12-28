@@ -117,6 +117,15 @@ public:
     // for formats that import cleanly.
     std::string import_notes;
 
+    // Diagnostic from the most recent resolved(): set when a wire binds two
+    // pins whose DECLARED nets differ (a contradiction in the sheet). The
+    // document still resolves -- explicit pin nets stay authoritative, per
+    // the contract above -- and this only reports the conflict so callers
+    // can surface it instead of the solver quietly splitting the net. Empty
+    // when there is no conflict. Mutable because resolved() is const.
+    mutable std::string resolve_warning;
+    mutable bool resolve_warning_found = false;
+
     // Adds the component and gives it a free reference/placement.
     std::string add(const syms::Component& c, double x, double y);
     void remove(const std::string& ref);
