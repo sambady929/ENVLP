@@ -1660,6 +1660,114 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         }
     }
 
+    // ---- Subthreshold present: the numeric operating point IS the answer.
+    // The symbolic solve linearises every device around strong inversion, so
+    // with a transistor below threshold its node expressions are invalid --
+    // presenting them (even with a caveat) buries the truth under math that
+    // does not apply and reads as clutter. Lead with the solved numbers
+    // instead, in the same rails-inward walk the BJT report uses, and omit
+    // the symbolic block entirely.
+    bool any_sub = false;
+    for (const auto& kv : region_of)
+        if (kv.second == MosRegion::Subthreshold) { any_sub = true; break; }
+    if (any_sub && region_nr.ok) {
+        std::vector<std::pair<std::string, double>> nodes;
+        for (const auto& nv : region_nr.node_v)
+            if (nv.first != "0") nodes.push_back(nv);
+        std::sort(nodes.begin(), nodes.end(),
+                  [](const auto& a, const auto& b) {
+                      return a.second > b.second;
+                  });
+        std::ostringstream t, x;
+        t << "DC operating point (numeric large-signal -- subthreshold "
+             "device present)\n";
+        t << "----------------------------------------\n";
+        x << "\\text{DC op point (numeric, subthreshold present)}\n";
+        for (const auto& nv : nodes) {
+            t << "  V(" << nv.first << ") = " << eng::format_si(nv.second, 6)
+              << " V\n";
+            cr.values.push_back({"V(" + nv.first + ")",
+                                 eng::format_si(nv.second, 6) + " V"});
+            x << "V_{\\mathrm{" << nv.first << "}}=" << sci_latex(nv.second)
+              << "\\;\\mathrm{V}\n";
+        }
+        if (!region_nr.mos.empty() || !region_nr.bjt.empty()) {
+            t << "\nDevice operating points:\n";
+            x << "\\text{Devices}\n";
+        }
+        for (const auto& op : region_nr.mos) {
+            char b[256];
+            std::snprintf(b, sizeof(b),
+                          "  %s: Vgs=%.5g Vds=%.5g Id=%.5g A region=%s\n",
+                          op.ref.c_str(), op.vgs, op.vds, op.id,
+                          mos_region_name(op.region));
+            t << b;
+            cr.values.push_back({"I(" + op.ref + ")",
+                                 eng::format_si(op.id, 6) + " A"});
+            x << "\\text{" << op.ref << ": }V_{GS}=" << sci_latex(op.vgs)
+              << ",\\ V_{DS}=" << sci_latex(op.vds)
+              << ",\\ I_D=" << sci_latex(op.id)
+              << "\\;\\mathrm{A},\\;\\text{region}=\\text{"
+              << mos_region_name(op.region) << "}\n";
+            if (op.region == MosRegion::Subthreshold) {
+                // The weak-inversion relation with its prefactor evaluated
+                // at this bias -- the equation the number above came from.
+                const Component* mc = c.find(op.ref);
+                const bool pmos = mc && mc->kind == Kind::PMOS;
+                const std::string th = pmos ? "Vthp" : "Vthn";
+                double wl = 1.0;
+                if (mc) {
+                    const double w = mc->param_estimate("W");
+                    const double l = mc->param_estimate("L");
+                    if (l > 0.0) wl = w / l;
+                }
+                const double kp = pmos ? s.tech.upcox : s.tech.uncox;
+                const double nvt = 1.35 * 0.025852; // n ~ 1.35, kT/q ~ 25.85 mV
+                const double i0 = kp * wl * nvt * nvt;
+                t << std::string("      relation: Id = I0*exp((Vgs - ") + th +
+                     "/(n*Vt))*(1 - exp(-Vds/Vt)), I0 = uCox*(W/L)*(n*Vt)^2 = " +
+                     eng::format_si(i0, 4) + " A\n";
+                x << std::string("\\text{relation: }I_D=I_0\\,e^{(V_{GS}-") + th +
+                     ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
+                     ",\\ I_0=\\mu C_{ox}(W/L)(nV_t)^2=" +
+                     sci_latex(i0) + "\\;\\mathrm{A}\\;\\text{[weak "
+                     "inversion]}\n";
+            }
+        }
+        for (const auto& op : region_nr.bjt) {
+            char b[256];
+            std::snprintf(b, sizeof(b),
+                          "  %s: Vbe=%.5g V  Vce=%.5g V  Ic=%.5g A  "
+                          "Ib=%.4g A  %s\n",
+                          op.ref.c_str(), op.vbe, op.vce, op.ic, op.ib,
+                          op.saturated ? "SATURATED" : "active");
+            t << b;
+            cr.values.push_back({"I(" + op.ref + ")",
+                                 eng::format_si(op.ic, 6) + " A"});
+            x << "\\text{" << op.ref << ": }V_{BE}=" << sci_latex(op.vbe)
+              << ",\\ V_{CE}=" << sci_latex(op.vce)
+              << ",\\ I_C=" << sci_latex(op.ic)
+              << "\\;\\mathrm{A},\\;\\text{"
+              << (op.saturated ? "saturated" : "active") << "}\n";
+        }
+        t << "\nSymbolic strong-inversion expressions omitted: at least one "
+             "device is below threshold.\n";
+        x << "\\text{(symbolic strong-inversion expressions omitted: a "
+             "device is below threshold)}\n";
+
+        std::string summary;
+        for (const auto& kv : cr.values) {
+            if (!summary.empty()) summary += ",   ";
+            summary += kv.first + " = " + kv.second;
+        }
+        cr.summary = summary.empty() ? "(no nodes)" : summary;
+        cr.report = t.str();
+        cr.text = cr.summary;
+        cr.latex.clear();
+        cr.latex_report = x.str();
+        return cr;
+    }
+
     DcSolution dc;
     try {
         dc = solve_dc(c, s.tech);
