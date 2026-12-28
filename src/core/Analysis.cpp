@@ -956,6 +956,25 @@ CardResult dc_numeric_report(const Circuit& c, const AnalysisSpec& s,
     return cr;
 }
 
+// A number in LaTeX scientific form: 2.436e-06 becomes 2.436\times10^{-6}.
+// A raw "e-06" inside a math expression typesets with MathJax's operator
+// spacing ("2.436e − 06"); the power-of-ten form reads as it does on paper.
+// Ordinary magnitudes stay decimal.
+static std::string sci_latex(double v) {
+    if (!std::isfinite(v) || v == 0.0) return "0";
+    const double av = std::fabs(v);
+    char b[48];
+    if (av >= 1e4 || av < 1e-3) {
+        const int k = (int)std::floor(std::log10(av));
+        const double m = av / std::pow(10.0, k);
+        std::snprintf(b, sizeof(b), "%.4g", m);
+        return std::string(v < 0.0 ? "-" : "") + b + "\\times10^{" +
+               std::to_string(k) + "}";
+    }
+    std::snprintf(b, sizeof(b), "%.6g", av);
+    return std::string(v < 0.0 ? "-" : "") + b;
+}
+
 // The one-line device equations a designer writes before touching the MNA
 // system. The selected DC model decides whether they read in gm/Id or square-law
 // terms; the solved operating point still follows below.
@@ -1003,16 +1022,17 @@ SimpleEqs dc_simple_device_equations(const Circuit& c,
                   << ")/(n*Vt))*(1 - exp(-VDS_" << r << "/Vt)), I0 = " << uc
                   << "*(W/L)_" << r << "*(n*Vt)^2 = "
                   << eng::format_si(i0, 4) << " A   [SUBTHRESHOLD]\n";
-                l << "\\text{" << r << "\\ \\mathrm{subthreshold}}\n"
+                // No control-space (\ ) constructs anywhere in this stream:
+                // the page's MathJax config renders them as literal text
+                // instead of typesetting. Plain spaces inside \text are safe.
+                l << "\\text{" << r << " [subthreshold]}\n"
                   << "ID_{\\mathrm{" << r << "}}=I_0\\,"
                   << "e^{(V_{GS,\\mathrm{" << r << "}}-" << th
                   << ")/(nV_t)}\\left(1-e^{-V_{DS,\\mathrm{" << r
                   << "}}/V_t}\\right)\n"
                   << "I_0=\\mu_" << mn << " C_{ox}\\left(\\frac{W}{L}\\right)_"
-                  << "\\mathrm{" << r << "}(nV_t)^2=";
-                char ib[48];
-                std::snprintf(ib, sizeof(ib), "%.5g", i0);
-                l << ib << "\\,\\mathrm{A}\n";
+                  << "\\mathrm{" << r << "}(nV_t)^2="
+                  << sci_latex(i0) << "\n";
                 continue;
             }
         }
@@ -1986,8 +2006,8 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                 lr << "\\text{" << ref << ": }V_{GS}=" << subop->vgs
                    << ",\\ V_{DS}=" << subop->vds
                    << ",\\ I_D=" << subop->id
-                   << "\\ \\mathrm{A},\\ \\text{region=subthreshold}"
-                      "\\ \\text{[numeric operating point]}\n";
+                   << "\\;\\mathrm{A},\\;\\text{region=subthreshold}"
+                      "\\;\\text{[numeric operating point]}\n";
                 double wl = 1.0;
                 if (mc) {
                     const double w = mc->param_estimate("W");
@@ -2003,12 +2023,10 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                 rep += "      relation: Id = I0*exp((Vgs - " + std::string(th) +
                        ")/(n*Vt))*(1 - exp(-Vds/Vt)), I0 = uCox*(W/L)*(n*Vt)^2 = " +
                        eng::format_si(i0, 3) + " A\n";
-                char ib[48];
-                std::snprintf(ib, sizeof(ib), "%.5g", i0);
                 lr << "\\text{relation: }I_D=I_0\\,e^{(V_{GS}-" << th
                    << ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
-                   << ",\\ I_0=\\mu C_{ox}(W/L)(nV_t)^2=" << ib
-                   << "\\ \\mathrm{A}\\ \\text{[weak inversion]}\n";
+                   << ",\\ I_0=\\mu C_{ox}(W/L)(nV_t)^2=" << sci_latex(i0)
+                   << "\\;\\mathrm{A}\\;\\text{[weak inversion]}\n";
             } else {
                 rep += "  " + ref + ": Vgs = " + pretty(dc_value(dc.vgs[ref])) +
                        ", Vds = " + pretty(dc_value(dc.vds[ref])) +
@@ -2025,7 +2043,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                 if (have_dev_region)
                     lr << ",\\ \\text{region}=\\text{" << mos_region_name(region)
                        << "}";
-                 lr << "\\ \\text{(symbolic operating point)}\n";
+                 lr << "\\;\\text{(symbolic operating point)}\n";
                 if (region == MosRegion::Subthreshold) {
                     rep += std::string("      relation: Id = uCox*(W/L)*(n*Vt)^2 * "
                                        "exp((Vgs - ") +
@@ -2086,7 +2104,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
             rep += b;
             lr << "\\text{" << op.ref << ": }V_{GS}=" << op.vgs
                << ",\\ V_{DS}=" << op.vds << ",\\ I_D=" << op.id
-               << "\\ \\mathrm{A},\\ \\text{region}="
+               << "\\;\\mathrm{A},\\;\\text{region}="
                << mos_region_name(op.region) << "\n";
         }
     }
