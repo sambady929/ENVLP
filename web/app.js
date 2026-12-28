@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '183';
+const BUILD = '184';
 
 const $ = (id) => document.getElementById(id);
 // Bundled model libraries: the generic 1.8 V pair, the legacy educational

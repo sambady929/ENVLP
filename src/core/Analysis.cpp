@@ -1554,17 +1554,22 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         return cr;
     }
 
-    // Mode 2: unless "assume all in saturation" is set, a numerical pre-solve
-    // decides each device's operating region. The output itself stays SYMBOLIC
-    // -- the region only selects which device relation is reported (the square
-    // law, or the triode Id = uCox*(W/L)*(Vdsat*Vds - Vds^2/2)).
+    // Mode 2 (and mode 1 with the region check on): unless "assume all in
+    // saturation" is set, a numerical pre-solve decides each device's
+    // operating region. The output itself stays SYMBOLIC -- the region only
+    // selects which device relation is reported (the square law, the triode
+    // Id = uCox*(W/L)*(Vdsat*Vds - Vds^2/2), or, for a device below
+    // threshold, the numeric weak-inversion point). The gm/Id relations are
+    // strong-inversion by construction (Vgs = 2*Id/gm + Vth), so a device
+    // the check finds in subthreshold must be reported numerically there
+    // too -- never through a negative-Vov square law.
     std::map<std::string, bool> region_sat; // ref -> saturated?
     std::map<std::string, MosRegion> region_of; // ref -> explicit region
     NumericDcResult region_nr;                  // numeric bias/region check
     bool have_region = false;
     bool have_region_nr = false;
     std::string region_note;
-    if (s.tech.dc_mode == DcMode::SquareLaw && !s.tech.assume_saturation) {
+    if (!s.tech.assume_saturation) {
         MosModel nm, pm;
         nm.level = 1;
         nm.vto = s.tech.vthn;
@@ -1629,6 +1634,18 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         if (have_region)
             region_note = "region check: numeric solve unavailable, regions "
                           "judged from the symbolic operating point.\n";
+    }
+    // A subthreshold device makes the strong-inversion symbolic expressions
+    // meaningless for it; say so once, near the top of the report.
+    if (have_region) {
+        for (const auto& kv : region_of)
+            if (kv.second == MosRegion::Subthreshold) {
+                region_note +=
+                    "subthreshold device(s): symbolic node expressions assume "
+                    "strong inversion; those devices are reported from the "
+                    "numeric operating point below.\n";
+                break;
+            }
     }
 
     // Mode 2 with a region check: a device the check found in triode keeps its
@@ -1793,6 +1810,15 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     }
     for (const auto& ref : dc.mosfets) {
         ex id = dc_value(dc.id[ref]);
+        // A device below threshold has no strong-inversion current: the
+        // symbolic (Vgs - Vth)^2 / gm*Vov forms are meaningless there (the
+        // square law even goes positive when squared), so the values list
+        // carries the numeric weak-inversion current from the region check.
+        auto rsit = region_of.find(ref);
+        if (rsit != region_of.end() && rsit->second == MosRegion::Subthreshold) {
+            for (const auto& nop : region_nr.mos)
+                if (nop.ref == ref) { id = ex(nop.id); break; }
+        }
         cr.values.push_back({"I(" + ref + ")", dc_order(pretty(id))});
         latex_vals.push_back(id);
         latex_names.push_back("I(" + ref + ")");
@@ -1863,6 +1889,40 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                                                       ? "   [SUBTHRESHOLD]"
                                                       : "";
             const bool sq = (s.tech.dc_mode == DcMode::SquareLaw);
+            // A subthreshold device is reported from the numeric operating
+            // point: below threshold the strong-inversion symbolic lines are
+            // meaningless (a negative Vov squared still reads as a positive
+            // square-law current), so the device row and its relation come
+            // from the weak-inversion solution instead.
+            const MosOpPoint* subop = nullptr;
+            if (region == MosRegion::Subthreshold) {
+                for (const auto& nop : region_nr.mos)
+                    if (nop.ref == ref) { subop = &nop; break; }
+            }
+            if (subop) {
+                char b[256];
+                std::snprintf(b, sizeof(b),
+                              "  %s: Vgs=%.5g Vds=%.5g Id=%.5g A "
+                              "region=subthreshold   [SUBTHRESHOLD] "
+                              "(numeric operating point)\n",
+                              ref.c_str(), subop->vgs, subop->vds, subop->id);
+                rep += b;
+                double wl = 1.0;
+                if (mc) {
+                    const double w = mc->param_estimate("W");
+                    const double l = mc->param_estimate("L");
+                    if (l > 0.0) wl = w / l;
+                }
+                const double kp = (mc && mc->kind == Kind::PMOS) ? s.tech.upcox
+                                                                 : s.tech.uncox;
+                // n ~ 1.35, kT/q ~ 25.85 mV at 300 K (the same constants the
+                // numeric weak-inversion branch of eval_mos uses).
+                const double nvt = 1.35 * 0.025852;
+                const double i0 = kp * wl * nvt * nvt;
+                rep += "      relation: Id = I0*exp((Vgs - " + std::string(th) +
+                       ")/(n*Vt))*(1 - exp(-Vds/Vt)), I0 = uCox*(W/L)*(n*Vt)^2 = " +
+                       eng::format_si(i0, 3) + " A\n";
+            } else {
             rep += "  " + ref + ": Vgs = " + pretty(dc_value(dc.vgs[ref])) +
                    ", Vds = " + pretty(dc_value(dc.vds[ref])) +
                    (sq ? ", Vov = " : ", Vdsat = ") +
@@ -1890,6 +1950,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                            ")";
                 rep += "\n";
             }
+            } // end strong-inversion (symbolic) device lines
         }
     }
     if (have_region_nr && !region_nr.mos.empty()) {
