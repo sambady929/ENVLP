@@ -1705,50 +1705,11 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                 out_node = o.substr(2, o.size() - 3);
         }
 
-        // --- headline: the numbers this analysis exists for --------------
-        // (a) the current through each transistor, (b) the output voltage.
-        // Everything else is derivation; none of it belongs above these.
-        t << "\nOperating point:\n";
-        x << "\\text{Operating point}\n";
-        for (const auto& op : region_nr.mos) {
-            char b[128];
-            std::snprintf(b, sizeof(b), "  I(%s) = %.5g A\n",
-                          op.ref.c_str(), op.id);
-            t << b;
-            cr.values.push_back({"I(" + op.ref + ")",
-                                 eng::format_si(op.id, 6) + " A"});
-            x << "I_{\\mathrm{" << op.ref << "}}=" << sci_latex(op.id)
-              << "\\;\\mathrm{A}\n";
-        }
-        for (const auto& op : region_nr.bjt) {
-            char b[128];
-            std::snprintf(b, sizeof(b), "  I(%s) = %.5g A\n",
-                          op.ref.c_str(), op.ic);
-            t << b;
-            cr.values.push_back({"I(" + op.ref + ")",
-                                 eng::format_si(op.ic, 6) + " A"});
-            x << "I_{\\mathrm{" << op.ref << "}}=" << sci_latex(op.ic)
-              << "\\;\\mathrm{A}\\;(I_C)\n";
-        }
-        double out_v = 0.0;
-        bool have_out_v = false;
-        for (const auto& nv : nodes)
-            if (nv.first == out_node) { out_v = nv.second; have_out_v = true; }
-        if (have_out_v) {
-            char b[128];
-            std::snprintf(b, sizeof(b), "  V(%s) = %.5g V\n",
-                          out_node.c_str(), out_v);
-            t << b;
-            cr.values.push_back({"V(" + out_node + ")",
-                                 eng::format_si(out_v, 6) + " V"});
-            x << "V_{\\mathrm{" << out_node << "}}=" << sci_latex(out_v)
-              << "\\;\\mathrm{V}\n";
-        }
-
-        // --- the equations behind those numbers ----------------------------
-        // The weak-inversion law fixes each I(<ref>); the output node's
-        // network relation shows where V(out) comes from. Both streams get
-        // every line together (single-pass rendering).
+        // --- the equations: this is a symbolic analyzer -------------------
+        // The equations come FIRST -- they are the answer's form, not its
+        // footnote. The weak-inversion law fixes each I(<ref>); the output
+        // node's network relation shows where V(out) comes from. Both tabs
+        // get every line together (single-pass rendering).
         t << "\nEquations:\n";
         x << "\\text{Equations}\n";
         for (const auto& op : region_nr.mos) {
@@ -1814,6 +1775,46 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                    << to_latex(kv.second) << "\n";
             }
             if (any_other) { t << ot.str(); x << ox.str(); }
+        }
+
+        // --- the evaluated numbers -----------------------------------------
+        // The operating point the equations above describe: (a) the current
+        // through each transistor, (b) the output voltage.
+        t << "\nOperating point (evaluated):\n";
+        x << "\\text{Operating point (evaluated)}\n";
+        for (const auto& op : region_nr.mos) {
+            char b[128];
+            std::snprintf(b, sizeof(b), "  I(%s) = %.5g A\n",
+                          op.ref.c_str(), op.id);
+            t << b;
+            cr.values.push_back({"I(" + op.ref + ")",
+                                 eng::format_si(op.id, 6) + " A"});
+            x << "I_{\\mathrm{" << op.ref << "}}=" << sci_latex(op.id)
+              << "\\;\\mathrm{A}\n";
+        }
+        for (const auto& op : region_nr.bjt) {
+            char b[128];
+            std::snprintf(b, sizeof(b), "  I(%s) = %.5g A\n",
+                          op.ref.c_str(), op.ic);
+            t << b;
+            cr.values.push_back({"I(" + op.ref + ")",
+                                 eng::format_si(op.ic, 6) + " A"});
+            x << "I_{\\mathrm{" << op.ref << "}}=" << sci_latex(op.ic)
+              << "\\;\\mathrm{A}\\;(I_C)\n";
+        }
+        double out_v = 0.0;
+        bool have_out_v = false;
+        for (const auto& nv : nodes)
+            if (nv.first == out_node) { out_v = nv.second; have_out_v = true; }
+        if (have_out_v) {
+            char b[128];
+            std::snprintf(b, sizeof(b), "  V(%s) = %.5g V\n",
+                          out_node.c_str(), out_v);
+            t << b;
+            cr.values.push_back({"V(" + out_node + ")",
+                                 eng::format_si(out_v, 6) + " V"});
+            x << "V_{\\mathrm{" << out_node << "}}=" << sci_latex(out_v)
+              << "\\;\\mathrm{V}\n";
         }
 
         // --- the full numeric operating point ------------------------------
