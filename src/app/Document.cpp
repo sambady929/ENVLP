@@ -1429,6 +1429,49 @@ syms::Circuit Document::resolved(std::string& err) const {
         comp.nodes[pin] = name;
     }
 
+    // A wire bound at BOTH ends to pins whose declared nets DIFFER is a
+    // contradiction the sheet cannot resolve by labels alone -- and solving
+    // it silently is how a mislabeled drain became a floating node reading
+    // Id = 0 exactly. Declared pins stay the electrical truth (the drawn
+    // connection does not rewrite them); the contradiction is an error the
+    // author must fix: rename one pin's net, or redraw the wire. Ground
+    // spellings ("0"/"GND"/"ground") are equivalents, not conflicts.
+    {
+        auto comp_index = [&](const std::string& ref) -> int {
+            for (size_t i = 0; i < out.comps.size(); ++i)
+                if (out.comps[i].ref == ref) return int(i);
+            return -1;
+        };
+        for (const auto& w : wires) {
+            if (w.a.kind != WireEnd::Kind::Pin ||
+                w.b.kind != WireEnd::Kind::Pin)
+                continue;
+            int ca = comp_index(w.a.ref), cb = comp_index(w.b.ref);
+            if (ca < 0 || cb < 0) continue;
+            if (w.a.pin < 0 || w.a.pin >= int(out.comps[ca].nodes.size()) ||
+                w.b.pin < 0 || w.b.pin >= int(out.comps[cb].nodes.size()))
+                continue;
+            const std::string& na = out.comps[ca].nodes[w.a.pin];
+            const std::string& nb = out.comps[cb].nodes[w.b.pin];
+            if (na.empty() || nb.empty() || na == nb) continue;
+            if (is_gnd_name(na) && is_gnd_name(nb)) continue;
+            auto pin_label = [](const syms::Component& cc, int pi) {
+                std::vector<std::string> pn = syms::pin_names(cc.kind);
+                return pi >= 0 && pi < int(pn.size()) ? pn[pi]
+                                                      : std::to_string(pi + 1);
+            };
+            err = "wire '" + w.id + "' connects " + out.comps[ca].ref + "." +
+                  pin_label(out.comps[ca], w.a.pin) +
+                  " (net '" + na + "') and " + out.comps[cb].ref + "." +
+                  pin_label(out.comps[cb], w.b.pin) +
+                  " (net '" + nb + "'): conflicting net labels -- the two "
+                  "pins solve as separate islands. Rename one pin's net to "
+                  "match the other, or delete the wire and redraw it.";
+            syms::Circuit empty;
+            return empty;
+        }
+    }
+
     // Materialise mirror copies (scaled device parameters from their unit).
     try {
         syms::resolve_mirrors(out);
