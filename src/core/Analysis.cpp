@@ -964,7 +964,9 @@ struct SimpleEqs {
 };
 
 SimpleEqs dc_simple_device_equations(const Circuit& c,
-                                     const AnalysisSpec& s) {
+                                     const AnalysisSpec& s,
+                                     const std::map<std::string, MosRegion>*
+                                         regions = nullptr) {
     SimpleEqs out;
     const bool square = s.tech.dc_mode == DcMode::SquareLaw;
     bool any = false;
@@ -980,6 +982,40 @@ SimpleEqs dc_simple_device_equations(const Circuit& c,
         const std::string th = n ? "Vthn" : "Vthp";
         const std::string uc = n ? "unCox" : "upCox";
         const std::string r = cc.ref;
+        // A device below threshold has no strong-inversion equation: the
+        // square law would square a negative overdrive into a positive
+        // current, and gm/Id presupposes Vgs > Vth by construction. Whatever
+        // the DC mode, such a device gets the weak-inversion relation with
+        // its prefactor evaluated at this bias -- in both the text report and
+        // the Math tab's LaTeX.
+        if (regions) {
+            auto it = regions->find(r);
+            if (it != regions->end() && it->second == MosRegion::Subthreshold) {
+                const double kp = n ? s.tech.uncox : s.tech.upcox;
+                const double w = cc.param_estimate("W");
+                const double le = cc.param_estimate("L");
+                const double wl = le > 0.0 ? w / le : 1.0;
+                // n ~ 1.35, kT/q ~ 25.85 mV at 300 K (eval_mos's constants).
+                const double nvt = 1.35 * 0.025852;
+                const double i0 = kp * wl * nvt * nvt;
+                const std::string mn = n ? "n" : "p";
+                t << "  " << r << ": ID = I0*exp((VGS_" << r << " - " << th
+                  << ")/(n*Vt))*(1 - exp(-VDS_" << r << "/Vt)), I0 = " << uc
+                  << "*(W/L)_" << r << "*(n*Vt)^2 = "
+                  << eng::format_si(i0, 4) << " A   [SUBTHRESHOLD]\n";
+                l << "\\text{" << r << "\\ \\mathrm{subthreshold}}\n"
+                  << "ID_{\\mathrm{" << r << "}}=I_0\\,"
+                  << "e^{(V_{GS,\\mathrm{" << r << "}}-" << th
+                  << ")/(nV_t)}\\left(1-e^{-V_{DS,\\mathrm{" << r
+                  << "}}/V_t}\\right)\n"
+                  << "I_0=\\mu_" << mn << " C_{ox}\\left(\\frac{W}{L}\\right)_"
+                  << "\\mathrm{" << r << "}(nV_t)^2=";
+                char ib[48];
+                std::snprintf(ib, sizeof(ib), "%.5g", i0);
+                l << ib << "\\,\\mathrm{A}\n";
+                continue;
+            }
+        }
         if (square) {
             t << "  " << r << ": ID = 1/2*" << uc << "*(W/L)_" << r
               << "*(VGS_" << r << " - " << th << ")^2\n";
@@ -1845,7 +1881,14 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     // block the renderer cannot lay out cleanly.
     cr.latex.clear();
 
+    // The Math tab is a SECOND RENDERING OF THIS SAME OUTPUT, not a second
+    // analysis: every section below appends its text form to `rep` and its
+    // LaTeX form to `lr` together, so the two tabs cannot tell different
+    // stories. Descriptive prose (the mode header) lives in the Report only;
+    // every quantitative claim -- values, device points, regions, relations,
+    // caveats -- lives in both.
     std::string rep = "DC analysis -- large-signal operating point\n";
+    std::ostringstream lr;
     if (s.tech.dc_mode == DcMode::SquareLaw) {
         rep += "square-law mode: Id = 1/2*uCox*(W/L)*(Vgs - Vth)^2, saturation "
                "assumed\n";
@@ -1856,14 +1899,30 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         rep += "Vth is Vthn for an NMOS, Vthp for a PMOS; Vdsat = 2*Id/gm\n";
     }
     rep += "pruning threshold = " + std::to_string(int(s.threshold_db)) + " dB\n";
-    if (!region_note.empty()) rep += region_note;
-    SimpleEqs simple = dc_simple_device_equations(c, s);
-    if (!simple.text.empty()) rep += "\n" + simple.text;
+    if (!region_note.empty()) {
+        rep += region_note;
+        std::string flat = region_note;
+        while (!flat.empty() && (flat.back() == '\n' || flat.back() == ' '))
+            flat.pop_back();
+        lr << "\\text{" << flat << "}\n";
+    }
+    SimpleEqs simple = dc_simple_device_equations(c, s, &region_of);
+    if (!simple.text.empty()) {
+        rep += "\n" + simple.text;
+        lr << simple.latex;
+    }
     rep += "----------------------------------------\n";
-    for (const auto& kv : cr.values)
-        rep += "  " + kv.first + " = " + kv.second + "\n";
+    lr << "\\text{DC operating point (large-signal)}\n";
+    // One loop feeds both tabs from the same pair of lists (built in lockstep
+    // above, including the numeric substitution for subthreshold currents).
+    for (size_t i = 0; i < cr.values.size() && i < latex_vals.size(); ++i) {
+        rep += "  " + cr.values[i].first + " = " + cr.values[i].second + "\n";
+        lr << "\\mathrm{" << latex_names[i] << "} = "
+           << to_latex(latex_vals[i]) << "\n";
+    }
     if (!dc.mosfets.empty()) {
         rep += "\nDevice operating points:\n";
+        lr << "\\text{Device operating points}\n";
         for (const auto& ref : dc.mosfets) {
             const Component* mc = c.find(ref);
             const char* th = (mc && mc->kind == Kind::PMOS) ? "Vthp" : "Vthn";
@@ -1924,6 +1983,11 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                               "(numeric operating point)\n",
                               ref.c_str(), subop->vgs, subop->vds, subop->id);
                 rep += b;
+                lr << "\\text{" << ref << ": }V_{GS}=" << subop->vgs
+                   << ",\\ V_{DS}=" << subop->vds
+                   << ",\\ I_D=" << subop->id
+                   << "\\ \\mathrm{A},\\ \\text{region=subthreshold}"
+                      "\\ \\text{[numeric operating point]}\n";
                 double wl = 1.0;
                 if (mc) {
                     const double w = mc->param_estimate("W");
@@ -1939,39 +2003,80 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                 rep += "      relation: Id = I0*exp((Vgs - " + std::string(th) +
                        ")/(n*Vt))*(1 - exp(-Vds/Vt)), I0 = uCox*(W/L)*(n*Vt)^2 = " +
                        eng::format_si(i0, 3) + " A\n";
+                char ib[48];
+                std::snprintf(ib, sizeof(ib), "%.5g", i0);
+                lr << "\\text{relation: }I_D=I_0\\,e^{(V_{GS}-" << th
+                   << ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
+                   << ",\\ I_0=\\mu C_{ox}(W/L)(nV_t)^2=" << ib
+                   << "\\ \\mathrm{A}\\ \\text{[weak inversion]}\n";
             } else {
-            rep += "  " + ref + ": Vgs = " + pretty(dc_value(dc.vgs[ref])) +
-                   ", Vds = " + pretty(dc_value(dc.vds[ref])) +
-                   (sq ? ", Vov = " : ", Vdsat = ") +
-                   pretty(dc_value(dc.vov[ref], false)) +
-                   ", Id = " + pretty(dc_value(dc.id[ref])) + " region=" +
-                   mos_region_name(region) + region_mark + "\n";
-            if (region == MosRegion::Subthreshold) {
-                rep += std::string("      relation: Id = uCox*(W/L)*(n*Vt)^2 * "
-                                   "exp((Vgs - ") +
-                       th + ")/(n*Vt)) * (1 - exp(-Vds/Vt))\n";
-            } else if (s.tech.dc_mode == DcMode::SquareLaw) {
-                if (in_triode)
-                    rep += std::string("      relation: Id = uCox*(W/L)*((Vgs - ") +
-                           th + ")*Vds - Vds^2/2)\n";
-                else
-                    rep += std::string("      relation: Id = 1/2*uCox*(W/L)*(Vgs - ") +
-                           th + ")^2" +
-                           (s.tech.include_clm ? "*(1 + lambda*Vds)" : "") +
-                           "\n";
-            } else {
-                rep += std::string("      relation: Vdsat_") + ref + " = 2*Id_" +
-                       ref + "/gm_" + ref + " = Vgs - " + th;
-                if (s.tech.include_clm)
-                    rep += ", lambda_" + ref + " = 1/(ro_" + ref + "*Id_" + ref +
-                           ")";
-                rep += "\n";
+                rep += "  " + ref + ": Vgs = " + pretty(dc_value(dc.vgs[ref])) +
+                       ", Vds = " + pretty(dc_value(dc.vds[ref])) +
+                       (sq ? ", Vov = " : ", Vdsat = ") +
+                       pretty(dc_value(dc.vov[ref], false)) +
+                       ", Id = " + pretty(dc_value(dc.id[ref])) + " region=" +
+                       mos_region_name(region) + region_mark + "\n";
+                lr << "\\text{" << ref << ": }V_{GS}="
+                   << to_latex(dc_value(dc.vgs[ref]))
+                   << ",\\ V_{DS}=" << to_latex(dc_value(dc.vds[ref]))
+                   << ",\\ " << (sq ? "V_{ov}" : "V_{dsat}") << "="
+                   << to_latex(dc_value(dc.vov[ref], false))
+                   << ",\\ I_D=" << to_latex(dc_value(dc.id[ref]));
+                if (have_dev_region)
+                    lr << ",\\ \\text{region}=\\text{" << mos_region_name(region)
+                       << "}";
+                 lr << "\\ \\text{(symbolic operating point)}\n";
+                if (region == MosRegion::Subthreshold) {
+                    rep += std::string("      relation: Id = uCox*(W/L)*(n*Vt)^2 * "
+                                       "exp((Vgs - ") +
+                           th + ")/(n*Vt)) * (1 - exp(-Vds/Vt))\n";
+                } else if (s.tech.dc_mode == DcMode::SquareLaw) {
+                    if (in_triode)
+                        rep += std::string("      relation: Id = uCox*(W/L)*((Vgs - ") +
+                               th + ")*Vds - Vds^2/2)\n";
+                    else
+                        rep += std::string("      relation: Id = 1/2*uCox*(W/L)*(Vgs - ") +
+                               th + ")^2" +
+                               (s.tech.include_clm ? "*(1 + lambda*Vds)" : "") +
+                               "\n";
+                } else {
+                    rep += std::string("      relation: Vdsat_") + ref + " = 2*Id_" +
+                           ref + "/gm_" + ref + " = Vgs - " + th;
+                    if (s.tech.include_clm)
+                        rep += ", lambda_" + ref + " = 1/(ro_" + ref + "*Id_" + ref +
+                               ")";
+                    rep += "\n";
+                }
+                // Relation mirrors so the Math tab carries the same
+                // relations as the Report tab's device section.
+                if (region == MosRegion::Subthreshold) {
+                    lr << "\\text{relation: }I_D=uCox(W/L)(nV_t)^2"
+                       << "\\,e^{(V_{GS}-" << th << ")/(nV_t)}"
+                       << "\\left(1-e^{-V_{DS}/V_t}\\right)\n";
+                } else if (sq) {
+                    if (in_triode)
+                        lr << "\\text{relation: }I_D=uCox(W/L)"
+                           << "\\left((V_{GS}-" << th << ")V}_{DS}"
+                           << "-V_{DS}^2/2\\right)\n";
+                    else
+                        lr << "\\text{relation: }I_D=\\frac{1}{2}uCox(W/L)"
+                           << "\\left(V_{GS}-" << th << "\\right)^2"
+                           << (s.tech.include_clm ? "(1+\\lambda V_{DS})" : "")
+                           << "\n";
+                } else {
+                    lr << "\\text{relation: }V_{dsat," << ref << "}=2ID_"
+                       << ref << "/gm_" << ref << "=V}_{GS}-" << th;
+                    if (s.tech.include_clm)
+                        lr << ",\\ \\lambda_" << ref
+                           << "=1/(ro_" << ref << "*ID_" << ref << ")";
+                    lr << "\n";
+                }
             }
-            } // end strong-inversion (symbolic) device lines
         }
     }
     if (have_region_nr && !region_nr.mos.empty()) {
         rep += "\nNumeric region check (uCox, W/L; actual bias):\n";
+        lr << "\\text{Numeric region check (uCox, W/L; actual bias)}\n";
         for (const auto& op : region_nr.mos) {
             char b[192];
             std::snprintf(b, sizeof(b),
@@ -1979,19 +2084,15 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                           op.ref.c_str(), op.vgs, op.vds, op.id,
                           mos_region_name(op.region));
             rep += b;
+            lr << "\\text{" << op.ref << ": }V_{GS}=" << op.vgs
+               << ",\\ V_{DS}=" << op.vds << ",\\ I_D=" << op.id
+               << "\\ \\mathrm{A},\\ \\text{region}="
+               << mos_region_name(op.region) << "\n";
         }
     }
     cr.report = rep;
     cr.text = cr.summary;
-    {
-        std::ostringstream lr;
-        lr << simple.latex;
-        lr << "\\text{DC operating point (large-signal)}\n";
-        for (size_t i = 0; i < latex_vals.size(); ++i)
-            lr << "\\mathrm{" << latex_names[i] << "} = "
-               << to_latex(latex_vals[i]) << "\n";
-        cr.latex_report = lr.str();
-    }
+    cr.latex_report = lr.str();
     return cr;
 }
 
