@@ -1711,17 +1711,64 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         }
 
         // --- the equations: this is a symbolic analyzer -------------------
-        // The equations come FIRST -- they are the answer's form, not its
-        // footnote. The weak-inversion law fixes each I(<ref>); the output
-        // node's network relation shows where V(out) comes from. Both tabs
-        // get every line together (single-pass rendering). No section
-        // header: the equations speak for themselves.
+        // --- symbolic: node voltages, then the device laws ----------------
+        // Every node whose voltage the network actually determines (a
+        // relation reading V(n) = <one source symbol> states nothing and is
+        // left out), expressed linearly in the device currents; then each
+        // subthreshold device's law with I0 STILL A SYMBOL. Numbers belong
+        // after the regions, never mixed into the derivation.
         t << "\n";
+        if (have_net) {
+            for (const auto& kv : net.node_v_td) {
+                if (GiNaC::is_a<GiNaC::symbol>(kv.second)) continue;
+                t << "  V(" << kv.first << ") = " << pretty(kv.second)
+                  << "\n";
+                x << "V_{\\mathrm{" << kv.first << "}}="
+                  << to_latex(kv.second) << "\n";
+            }
+        } else {
+            t << "  (network relations unavailable: the presentation solve "
+                 "is singular for this topology)\n";
+            x << "\\text{(network relations unavailable: singular "
+                 "presentation solve)}\n";
+        }
         for (const auto& op : region_nr.mos) {
             if (op.region != MosRegion::Subthreshold) continue;
             const Component* mc = c.find(op.ref);
             const bool pmos = mc && mc->kind == Kind::PMOS;
             const std::string th = pmos ? "Vthp" : "Vthn";
+            t << "  " << op.ref << ": I(" << op.ref
+              << ") = I0*exp((Vgs - " << th
+              << ")/(n*Vt))*(1 - exp(-Vds/Vt))\n"
+              << "      I0 = uCox*(W/L)*(" << op.ref << ")*(n*Vt)^2\n";
+            x << "\\text{" << op.ref << ": }I(" << op.ref
+              << ")=I_0\\,e^{(V_{GS}-" << th
+              << ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
+              << ",\\quad I_0=\\mu C_{ox}(W/L)_{\\mathrm{" << op.ref
+              << "}}(nV_t)^2\n";
+        }
+
+        // --- regions of operation ------------------------------------------
+        t << "\n";
+        for (const auto& op : region_nr.mos) {
+            t << "  " << op.ref << ": " << mos_region_name(op.region)
+              << "\n";
+            x << "\\text{" << op.ref << ": }\\text{"
+              << mos_region_name(op.region) << "}\n";
+        }
+        for (const auto& op : region_nr.bjt) {
+            t << "  " << op.ref << ": "
+              << (op.saturated ? "saturated" : "active") << "\n";
+            x << "\\text{" << op.ref << ": }\\text{"
+              << (op.saturated ? "saturated" : "active") << "}\n";
+        }
+
+        // --- numeric: I0 evaluated first, then every quantity --------------
+        t << "\n";
+        for (const auto& op : region_nr.mos) {
+            if (op.region != MosRegion::Subthreshold) continue;
+            const Component* mc = c.find(op.ref);
+            const bool pmos = mc && mc->kind == Kind::PMOS;
             double wl = 1.0;
             if (mc) {
                 const double w = mc->param_estimate("W");
@@ -1731,61 +1778,15 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
             const double kp = pmos ? s.tech.upcox : s.tech.uncox;
             const double nvt = 1.35 * 0.025852; // n ~ 1.35, kT/q ~ 25.85 mV
             const double i0 = kp * wl * nvt * nvt;
-            t << "  " << op.ref << ": I(" << op.ref
-              << ") = I0*exp((Vgs - " << th
-              << ")/(n*Vt))*(1 - exp(-Vds/Vt)),\n"
-              << "      I0 = uCox*(W/L)*(" << op.ref << ")*(n*Vt)^2 = "
-              << eng::format_si(i0, 4) << " A\n";
-            x << "\\text{" << op.ref << ": }I(" << op.ref
-              << ")=I_0\\,e^{(V_{GS}-" << th
-              << ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
-              << ",\\;\\mathrm{where}\\;I_0=\\mu C_{ox}(W/L)_{\\mathrm{"
-              << op.ref << "}}(nV_t)^2=" << sci_latex(i0)
+            char ib[96];
+            std::snprintf(ib, sizeof(ib), "  I0(%s) = %.5g A\n",
+                          op.ref.c_str(), i0);
+            t << ib;
+            cr.values.push_back({"I0(" + op.ref + ")",
+                                 eng::format_si(i0, 6) + " A"});
+            x << "I_0(\\mathrm{" << op.ref << "})=" << sci_latex(i0)
               << "\\;\\mathrm{A}\n";
         }
-        if (have_net) {
-            auto oit = net.node_v_td.find(out_node);
-            if (oit != net.node_v_td.end()) {
-                t << "  V(" << out_node << ") = " << pretty(oit->second)
-                  << "\n";
-                x << "V_{\\mathrm{" << out_node << "}}="
-                  << to_latex(oit->second) << "\n";
-            }
-        } else {
-            t << "  (network relations unavailable: the presentation solve "
-                 "is singular for this topology)\n";
-            x << "\\text{(network relations unavailable: singular "
-                 "presentation solve)}\n";
-        }
-
-        // --- the remaining node relations ----------------------------------
-        // Only nodes whose voltage actually depends on something: a relation
-        // that reads V(n) = <one symbol> (a gate tied to its source, a rail
-        // at its supply) states nothing and is left out.
-        if (have_net) {
-            bool any_other = false;
-            std::ostringstream ot, ox;
-            for (const auto& kv : net.node_v_td) {
-                if (kv.first == out_node) continue;
-                if (GiNaC::is_a<GiNaC::symbol>(kv.second)) continue;
-                if (!any_other) {
-                    ot << "\n";
-                    any_other = true;
-                }
-                ot << "  V(" << kv.first << ") = " << pretty(kv.second)
-                   << "\n";
-                ox << "V_{\\mathrm{" << kv.first << "}}="
-                   << to_latex(kv.second) << "\n";
-            }
-            if (any_other) { t << ot.str(); x << ox.str(); }
-        }
-
-        // --- the evaluated numbers -----------------------------------------
-        // The operating point the equations above describe: (a) the current
-        // through each transistor, (b) the output voltage. No header -- the
-        // numbers follow the equations they close, which is where a hand
-        // sheet puts them.
-        t << "\n";
         for (const auto& op : region_nr.mos) {
             char b[128];
             std::snprintf(b, sizeof(b), "  I(%s) = %.5g A\n",
