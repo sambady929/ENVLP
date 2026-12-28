@@ -7,14 +7,56 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '182';
+const BUILD = '183';
 
 const $ = (id) => document.getElementById(id);
+// Bundled model libraries: the generic 1.8 V pair, the legacy educational
+// cards (Baker/CMOSedu level 3 + BSIM4), and three openly licensed PDK
+// extractions (SKY130, gf180mcu, ASAP7). Every file that loads contributes
+// its .model cards to one text blob for the core parser; missing files are
+// simply skipped. The dropdowns are filled from what actually parsed.
 let MODEL_LIB_TEXT = '';
-fetch('examples/models.lib')
-  .then((r) => (r.ok ? r.text() : Promise.reject()))
-  .then((t) => { MODEL_LIB_TEXT = t; })
-  .catch(() => { MODEL_LIB_TEXT = ''; });
+const MODEL_LIBS = [
+  'examples/models.lib',
+  'examples/models_legacy.lib',
+  'examples/models_sky130.lib',
+  'examples/models_gf180mcu.lib',
+  'examples/models_asap7.lib',
+];
+function populateModelSelects(text) {
+  const fill = (id, type, fallback) => {
+    const sel = $(id);
+    if (!sel) return;
+    const keep = sel.value;
+    sel.innerHTML = '';
+    const re = /\.model\s+(\S+)\s+(nmos|pmos)/gi;
+    let m;
+    const seen = new Set();
+    while ((m = re.exec(text))) {
+      if (m[2].toLowerCase() !== type || seen.has(m[1])) continue;
+      seen.add(m[1]);
+      const o = document.createElement('option');
+      o.value = m[1];
+      o.textContent = m[1];
+      sel.appendChild(o);
+    }
+    if (!seen.size) {
+      const o = document.createElement('option');
+      o.value = fallback;
+      o.textContent = fallback + ' (built-in default)';
+      sel.appendChild(o);
+    }
+    if (seen.has(keep)) sel.value = keep;
+  };
+  fill('nmos_model', 'nmos', 'nmos_1p8');
+  fill('pmos_model', 'pmos', 'pmos_1p8');
+}
+Promise.all(MODEL_LIBS.map((u) =>
+    fetch(u).then((r) => (r.ok ? r.text() : '')).catch(() => '')))
+  .then((parts) => {
+    MODEL_LIB_TEXT = parts.filter(Boolean).join('\n');
+    populateModelSelects(MODEL_LIB_TEXT);
+  });
 
 function setStatus(msg, err) {
   const s = $('status');
@@ -57,8 +99,8 @@ function options() {
     assume_saturation: $('assume_sat').checked,
     use_lib: $('use_lib').checked,
     lib_text: $('use_lib').checked ? MODEL_LIB_TEXT : '',
-    nmos_model: 'nmos_1p8',
-    pmos_model: 'pmos_1p8',
+    nmos_model: $('nmos_model') ? $('nmos_model').value : 'nmos_1p8',
+    pmos_model: $('pmos_model') ? $('pmos_model').value : 'pmos_1p8',
     // The low-entropy thresholds
     comp_ratio: parseFloat($('comp_ratio').value) || 10,
     pz_ratio: parseFloat($('pz_ratio').value) || 1000,

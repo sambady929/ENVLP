@@ -28,6 +28,12 @@ struct MosModel {
     double cj = 0.0;           // bottom junction cap per area (F/m^2)
     double cjsw = 0.0;         // sidewall junction cap per perimeter (F/m)
     double tox = 0.0;          // oxide thickness (m), if given
+    // True when the card was a BSIM (level >= 8) model read through the
+    // parameter mapping below: vto/kp/gamma/eta are derived approximations
+    // (VTH0, U0*Cox/Tox, K1, ETA0), not native level-1/3 parameters. The
+    // device equations stay the semi-empirical ones, so results from these
+    // cards are an educational rendering of the real process.
+    bool bsim_approx = false;
 };
 
 // Parse a SPICE model file: returns every .model card found (both NMOS and
