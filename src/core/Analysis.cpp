@@ -1683,81 +1683,148 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         t << "----------------------------------------\n";
         x << "\\text{DC op point (subthreshold present)}\n";
 
-        // --- symbolic network relations ---------------------------------
-        // The presentation solve stamps every MOSFET as an ideal current
-        // source I(<ref>) -- no device equation -- so each node voltage
-        // comes out as a linear, factored combination of the device
-        // currents: the KCL/KVL skeleton of the hand analysis, e.g.
-        // V(out) = VDD - RD*I(M1). It stays symbolic because the network
-        // is linear in the currents; only the device law is not, and that
-        // belongs to the next section.
+        // The presentation solve: every MOSFET stamped as an ideal current
+        // source I(<ref>), so each node voltage comes out linear in the
+        // device currents -- the KCL skeleton that turns V(out) into
+        // VDD - I(M1)*RD instead of a collapsed fraction.
         bool have_net = false;
+        DcSolution net;
+        try {
+            net = solve_dc(c, s.tech);
+        } catch (const std::exception&) {
+            // singular or unsolvable: fall back to the numeric point alone
+        }
+        have_net = net.have_td;
+
+        // The card's output node, when the selection names one ("V(name)").
+        std::string out_node;
         {
-            DcSolution net;
-            try {
-                net = solve_dc(c, s.tech);
-            } catch (const std::exception&) {
-                // singular or unsolvable: fall back to the numeric point
-            }
-            if (net.have_td) {
-                have_net = true;
-                t << "\nNetwork relations (device currents symbolic):\n";
-                x << "\\text{Network relations (device currents "
-                     "symbolic)}\n";
-                for (const auto& kv : net.node_v_td) {
-                    t << "  V(" << kv.first << ") = " << pretty(kv.second)
-                      << "\n";
-                    x << "V_{\\mathrm{" << kv.first << "}}="
-                      << to_latex(kv.second) << "\n";
-                }
-            } else {
-                t << "\n(network relations unavailable: the presentation "
-                    "solve is singular for this topology)\n";
-            }
+            const std::string& o = s.output;
+            if (o.size() > 3 && o[0] == 'V' && o[1] == '(' && o.back() == ')'
+                && o.find('-') == std::string::npos)
+                out_node = o.substr(2, o.size() - 3);
         }
 
-        // --- device laws --------------------------------------------------
-        // The equation each I(<ref>) satisfies. Below threshold that is the
-        // weak-inversion exponential with its prefactor evaluated at this
-        // bias; the pair (relations above, law here) is what the numeric
-        // section below solves.
-        if (!region_nr.mos.empty()) {
-            t << "\nDevice laws:\n";
-            x << "\\text{Device laws}\n";
-            for (const auto& op : region_nr.mos) {
-                if (op.region != MosRegion::Subthreshold) continue;
-                const Component* mc = c.find(op.ref);
-                const bool pmos = mc && mc->kind == Kind::PMOS;
-                const std::string th = pmos ? "Vthp" : "Vthn";
-                double wl = 1.0;
-                if (mc) {
-                    const double w = mc->param_estimate("W");
-                    const double l = mc->param_estimate("L");
-                    if (l > 0.0) wl = w / l;
-                }
-                const double kp = pmos ? s.tech.upcox : s.tech.uncox;
-                const double nvt = 1.35 * 0.025852; // n ~ 1.35, kT/q ~ 25.85 mV
-                const double i0 = kp * wl * nvt * nvt;
-                t << "  " << op.ref << ": I(" << op.ref
-                  << ") = I0*exp((Vgs - " << th
-                  << ")/(n*Vt))*(1 - exp(-Vds/Vt)),\n"
-                  << "      I0 = uCox*(W/L)*(" << op.ref << ")*(n*Vt)^2 = "
-                  << eng::format_si(i0, 4) << " A   [weak inversion]\n";
-                x << "\\text{" << op.ref << ": }I(" << op.ref
-                  << ")=I_0\\,e^{(V_{GS}-" << th
-                  << ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
-                  << ",\\;\\mathrm{where}\\;I_0=\\mu C_{ox}(W/L)_{\\mathrm{"
-                  << op.ref << "}}(nV_t)^2=" << sci_latex(i0)
-                  << "\\;\\mathrm{A}\\;\\text{[weak inversion]}\n";
-            }
+        // --- headline: the numbers this analysis exists for --------------
+        // (a) the current through each transistor, (b) the output voltage.
+        // Everything else is derivation; none of it belongs above these.
+        t << "\nOperating point:\n";
+        x << "\\text{Operating point}\n";
+        for (const auto& op : region_nr.mos) {
+            char b[128];
+            std::snprintf(b, sizeof(b), "  I(%s) = %.5g A\n",
+                          op.ref.c_str(), op.id);
+            t << b;
+            cr.values.push_back({"I(" + op.ref + ")",
+                                 eng::format_si(op.id, 6) + " A"});
+            x << "I_{\\mathrm{" << op.ref << "}}=" << sci_latex(op.id)
+              << "\\;\\mathrm{A}\n";
+        }
+        for (const auto& op : region_nr.bjt) {
+            char b[128];
+            std::snprintf(b, sizeof(b), "  I(%s) = %.5g A\n",
+                          op.ref.c_str(), op.ic);
+            t << b;
+            cr.values.push_back({"I(" + op.ref + ")",
+                                 eng::format_si(op.ic, 6) + " A"});
+            x << "I_{\\mathrm{" << op.ref << "}}=" << sci_latex(op.ic)
+              << "\\;\\mathrm{A}\\;(I_C)\n";
+        }
+        double out_v = 0.0;
+        bool have_out_v = false;
+        for (const auto& nv : nodes)
+            if (nv.first == out_node) { out_v = nv.second; have_out_v = true; }
+        if (have_out_v) {
+            char b[128];
+            std::snprintf(b, sizeof(b), "  V(%s) = %.5g V\n",
+                          out_node.c_str(), out_v);
+            t << b;
+            cr.values.push_back({"V(" + out_node + ")",
+                                 eng::format_si(out_v, 6) + " V"});
+            x << "V_{\\mathrm{" << out_node << "}}=" << sci_latex(out_v)
+              << "\\;\\mathrm{V}\n";
         }
 
-        // --- numeric closure ------------------------------------------------
-        t << "\nOperating point (numeric solution of the relations above):\n";
-        x << "\\text{Operating point (numeric)}\n";
+        // --- the equations behind those numbers ----------------------------
+        // The weak-inversion law fixes each I(<ref>); the output node's
+        // network relation shows where V(out) comes from. Both streams get
+        // every line together (single-pass rendering).
+        t << "\nEquations:\n";
+        x << "\\text{Equations}\n";
+        for (const auto& op : region_nr.mos) {
+            if (op.region != MosRegion::Subthreshold) continue;
+            const Component* mc = c.find(op.ref);
+            const bool pmos = mc && mc->kind == Kind::PMOS;
+            const std::string th = pmos ? "Vthp" : "Vthn";
+            double wl = 1.0;
+            if (mc) {
+                const double w = mc->param_estimate("W");
+                const double l = mc->param_estimate("L");
+                if (l > 0.0) wl = w / l;
+            }
+            const double kp = pmos ? s.tech.upcox : s.tech.uncox;
+            const double nvt = 1.35 * 0.025852; // n ~ 1.35, kT/q ~ 25.85 mV
+            const double i0 = kp * wl * nvt * nvt;
+            t << "  " << op.ref << ": I(" << op.ref
+              << ") = I0*exp((Vgs - " << th
+              << ")/(n*Vt))*(1 - exp(-Vds/Vt)),\n"
+              << "      I0 = uCox*(W/L)*(" << op.ref << ")*(n*Vt)^2 = "
+              << eng::format_si(i0, 4) << " A   [weak inversion]\n";
+            x << "\\text{" << op.ref << ": }I(" << op.ref
+              << ")=I_0\\,e^{(V_{GS}-" << th
+              << ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
+              << ",\\;\\mathrm{where}\\;I_0=\\mu C_{ox}(W/L)_{\\mathrm{"
+              << op.ref << "}}(nV_t)^2=" << sci_latex(i0)
+              << "\\;\\mathrm{A}\\;\\text{[weak inversion]}\n";
+        }
+        if (have_net) {
+            auto oit = net.node_v_td.find(out_node);
+            if (oit != net.node_v_td.end()) {
+                t << "  V(" << out_node << ") = " << pretty(oit->second)
+                  << "   [network relation]\n";
+                x << "V_{\\mathrm{" << out_node << "}}="
+                  << to_latex(oit->second)
+                  << "\\;\\text{[network relation]}\n";
+            }
+        } else {
+            t << "  (network relations unavailable: the presentation solve "
+                 "is singular for this topology)\n";
+            x << "\\text{(network relations unavailable: singular "
+                 "presentation solve)}\n";
+        }
+
+        // --- the remaining node relations ----------------------------------
+        // Only nodes whose voltage actually depends on something: a relation
+        // that reads V(n) = <one symbol> (a gate tied to its source, a rail
+        // at its supply) states nothing and is left out.
+        if (have_net) {
+            bool any_other = false;
+            std::ostringstream ot, ox;
+            for (const auto& kv : net.node_v_td) {
+                if (kv.first == out_node) continue;
+                if (GiNaC::is_a<GiNaC::symbol>(kv.second)) continue;
+                if (!any_other) {
+                    ot << "\nOther node relations:\n";
+                    ox << "\\text{Other node relations}\n";
+                    any_other = true;
+                }
+                ot << "  V(" << kv.first << ") = " << pretty(kv.second)
+                   << "\n";
+                ox << "V_{\\mathrm{" << kv.first << "}}="
+                   << to_latex(kv.second) << "\n";
+            }
+            if (any_other) { t << ot.str(); x << ox.str(); }
+        }
+
+        // --- the full numeric operating point ------------------------------
+        // The closure table: every node rails-inward and every device. This
+        // is detail, not the headline; it comes last.
+        t << "\nFull numeric operating point:\n";
+        x << "\\text{Full numeric operating point}\n";
         for (const auto& nv : nodes) {
             t << "  V(" << nv.first << ") = " << eng::format_si(nv.second, 6)
               << " V\n";
+            if (nv.first == out_node) continue; // already in the headline
             cr.values.push_back({"V(" + nv.first + ")",
                                  eng::format_si(nv.second, 6) + " V"});
             x << "V_{\\mathrm{" << nv.first << "}}=" << sci_latex(nv.second)
@@ -1774,8 +1841,6 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                           op.ref.c_str(), op.vgs, op.vds, op.id,
                           mos_region_name(op.region));
             t << b;
-            cr.values.push_back({"I(" + op.ref + ")",
-                                 eng::format_si(op.id, 6) + " A"});
             x << "\\text{" << op.ref << ": }V_{GS}=" << sci_latex(op.vgs)
               << ",\\ V_{DS}=" << sci_latex(op.vds)
               << ",\\ I_D=" << sci_latex(op.id)
@@ -1790,17 +1855,12 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                           op.ref.c_str(), op.vbe, op.vce, op.ic, op.ib,
                           op.saturated ? "SATURATED" : "active");
             t << b;
-            cr.values.push_back({"I(" + op.ref + ")",
-                                 eng::format_si(op.ic, 6) + " A"});
             x << "\\text{" << op.ref << ": }V_{BE}=" << sci_latex(op.vbe)
               << ",\\ V_{CE}=" << sci_latex(op.vce)
               << ",\\ I_C=" << sci_latex(op.ic)
               << "\\;\\mathrm{A},\\;\\text{"
               << (op.saturated ? "saturated" : "active") << "}\n";
         }
-        if (!have_net)
-            x << "\\text{(network relations unavailable: singular "
-                 "presentation solve)}\n";
 
         std::string summary;
         for (const auto& kv : cr.values) {
