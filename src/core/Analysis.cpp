@@ -1679,10 +1679,82 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                       return a.second > b.second;
                   });
         std::ostringstream t, x;
-        t << "DC operating point (numeric large-signal -- subthreshold "
-             "device present)\n";
+        t << "DC operating point (subthreshold device present)\n";
         t << "----------------------------------------\n";
-        x << "\\text{DC op point (numeric, subthreshold present)}\n";
+        x << "\\text{DC op point (subthreshold present)}\n";
+
+        // --- symbolic network relations ---------------------------------
+        // The presentation solve stamps every MOSFET as an ideal current
+        // source I(<ref>) -- no device equation -- so each node voltage
+        // comes out as a linear, factored combination of the device
+        // currents: the KCL/KVL skeleton of the hand analysis, e.g.
+        // V(out) = VDD - RD*I(M1). It stays symbolic because the network
+        // is linear in the currents; only the device law is not, and that
+        // belongs to the next section.
+        bool have_net = false;
+        {
+            DcSolution net;
+            try {
+                net = solve_dc(c, s.tech);
+            } catch (const std::exception&) {
+                // singular or unsolvable: fall back to the numeric point
+            }
+            if (net.have_td) {
+                have_net = true;
+                t << "\nNetwork relations (device currents symbolic):\n";
+                x << "\\text{Network relations (device currents "
+                     "symbolic)}\n";
+                for (const auto& kv : net.node_v_td) {
+                    t << "  V(" << kv.first << ") = " << pretty(kv.second)
+                      << "\n";
+                    x << "V_{\\mathrm{" << kv.first << "}}="
+                      << to_latex(kv.second) << "\n";
+                }
+            } else {
+                t << "\n(network relations unavailable: the presentation "
+                    "solve is singular for this topology)\n";
+            }
+        }
+
+        // --- device laws --------------------------------------------------
+        // The equation each I(<ref>) satisfies. Below threshold that is the
+        // weak-inversion exponential with its prefactor evaluated at this
+        // bias; the pair (relations above, law here) is what the numeric
+        // section below solves.
+        if (!region_nr.mos.empty()) {
+            t << "\nDevice laws:\n";
+            x << "\\text{Device laws}\n";
+            for (const auto& op : region_nr.mos) {
+                if (op.region != MosRegion::Subthreshold) continue;
+                const Component* mc = c.find(op.ref);
+                const bool pmos = mc && mc->kind == Kind::PMOS;
+                const std::string th = pmos ? "Vthp" : "Vthn";
+                double wl = 1.0;
+                if (mc) {
+                    const double w = mc->param_estimate("W");
+                    const double l = mc->param_estimate("L");
+                    if (l > 0.0) wl = w / l;
+                }
+                const double kp = pmos ? s.tech.upcox : s.tech.uncox;
+                const double nvt = 1.35 * 0.025852; // n ~ 1.35, kT/q ~ 25.85 mV
+                const double i0 = kp * wl * nvt * nvt;
+                t << "  " << op.ref << ": I(" << op.ref
+                  << ") = I0*exp((Vgs - " << th
+                  << ")/(n*Vt))*(1 - exp(-Vds/Vt)),\n"
+                  << "      I0 = uCox*(W/L)*(" << op.ref << ")*(n*Vt)^2 = "
+                  << eng::format_si(i0, 4) << " A   [weak inversion]\n";
+                x << "\\text{" << op.ref << ": }I(" << op.ref
+                  << ")=I_0\\,e^{(V_{GS}-" << th
+                  << ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
+                  << ",\\;\\mathrm{where}\\;I_0=\\mu C_{ox}(W/L)_{\\mathrm{"
+                  << op.ref << "}}(nV_t)^2=" << sci_latex(i0)
+                  << "\\;\\mathrm{A}\\;\\text{[weak inversion]}\n";
+            }
+        }
+
+        // --- numeric closure ------------------------------------------------
+        t << "\nOperating point (numeric solution of the relations above):\n";
+        x << "\\text{Operating point (numeric)}\n";
         for (const auto& nv : nodes) {
             t << "  V(" << nv.first << ") = " << eng::format_si(nv.second, 6)
               << " V\n";
@@ -1709,30 +1781,6 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
               << ",\\ I_D=" << sci_latex(op.id)
               << "\\;\\mathrm{A},\\;\\text{region}=\\text{"
               << mos_region_name(op.region) << "}\n";
-            if (op.region == MosRegion::Subthreshold) {
-                // The weak-inversion relation with its prefactor evaluated
-                // at this bias -- the equation the number above came from.
-                const Component* mc = c.find(op.ref);
-                const bool pmos = mc && mc->kind == Kind::PMOS;
-                const std::string th = pmos ? "Vthp" : "Vthn";
-                double wl = 1.0;
-                if (mc) {
-                    const double w = mc->param_estimate("W");
-                    const double l = mc->param_estimate("L");
-                    if (l > 0.0) wl = w / l;
-                }
-                const double kp = pmos ? s.tech.upcox : s.tech.uncox;
-                const double nvt = 1.35 * 0.025852; // n ~ 1.35, kT/q ~ 25.85 mV
-                const double i0 = kp * wl * nvt * nvt;
-                t << std::string("      relation: Id = I0*exp((Vgs - ") + th +
-                     "/(n*Vt))*(1 - exp(-Vds/Vt)), I0 = uCox*(W/L)*(n*Vt)^2 = " +
-                     eng::format_si(i0, 4) + " A\n";
-                x << std::string("\\text{relation: }I_D=I_0\\,e^{(V_{GS}-") + th +
-                     ")/(nV_t)}\\left(1-e^{-V_{DS}/V_t}\\right)"
-                     ",\\ I_0=\\mu C_{ox}(W/L)(nV_t)^2=" +
-                     sci_latex(i0) + "\\;\\mathrm{A}\\;\\text{[weak "
-                     "inversion]}\n";
-            }
         }
         for (const auto& op : region_nr.bjt) {
             char b[256];
@@ -1750,10 +1798,9 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
               << "\\;\\mathrm{A},\\;\\text{"
               << (op.saturated ? "saturated" : "active") << "}\n";
         }
-        t << "\nSymbolic strong-inversion expressions omitted: at least one "
-             "device is below threshold.\n";
-        x << "\\text{(symbolic strong-inversion expressions omitted: a "
-             "device is below threshold)}\n";
+        if (!have_net)
+            x << "\\text{(network relations unavailable: singular "
+                 "presentation solve)}\n";
 
         std::string summary;
         for (const auto& kv : cr.values) {
