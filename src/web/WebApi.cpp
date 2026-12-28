@@ -255,7 +255,8 @@ const char* envlp_run(const char* scx_text, const char* options_json) {
         std::string lib_text = get_s(o, "lib_text", "");
         if (!lib_text.empty()) {
             std::string merr;
-            auto models = syms::parse_spice_models_text(lib_text, merr);
+            std::vector<syms::BjtModel> bjts;
+            auto models = syms::parse_spice_models_text(lib_text, merr, &bjts);
             if (!merr.empty()) return fail(merr);
             const syms::MosModel* nm = syms::find_model(
                 models, get_s(o, "nmos_model", "nmos_1p8"));
@@ -267,14 +268,34 @@ const char* envlp_run(const char* scx_text, const char* options_json) {
             sp.tech.vthp = std::fabs(pm->vto);
             sp.tech.upcox = pm->kp;
             sp.tech.include_clm = (nm->lambda != 0.0 || pm->lambda != 0.0);
+            // The technology selection also picks the BJT defaults: cards
+            // with no explicit IS/BF on the component then bias from the
+            // process, not the engine's historical defaults.
+            if (const syms::BjtModel* bn =
+                    syms::find_bjt_model(bjts, get_s(o, "bjt_n_model", ""))) {
+                sp.bjt.is_n = bn->is;
+                sp.bjt.bf_n = bn->bf;
+            }
+            if (const syms::BjtModel* bp =
+                    syms::find_bjt_model(bjts, get_s(o, "bjt_p_model", ""))) {
+                sp.bjt.is_p = bp->is;
+                sp.bjt.bf_p = bp->bf;
+            }
+            // bias_from_dc reads tox/cgso from these for the DC-derived Cgs.
+            sp.lib_nmos = *nm;
+            sp.lib_pmos = *pm;
+            sp.has_lib_models = true;
         }
     }
+    sp.bias_from_dc = get_b(o, "bias_from_dc", false);
     sp.prune = get_b(o, "prune", true);
     sp.t_step = get_n(o, "t_step", 1e-6);
     sp.t_stop = get_n(o, "t_stop", 1e-3);
     sp.t_start = get_n(o, "t_start", 0.0);
     // Numeric factoring when the exact factoring fails ("approx roots").
-    sp.approx_factor = get_b(o, "approx_factor", true);
+    // Off by default: the exact factored form is the house style; the user
+    // opts into numeric roots when a polynomial will not factor.
+    sp.approx_factor = get_b(o, "approx_factor", false);
     sp.component_threshold_ratio = get_n(o, "comp_ratio", 10.0);
     sp.pole_zero_threshold_ratio = get_n(o, "pz_ratio", 1000.0);
     // Which pole/zero the pruning threshold is judged against: the dominant

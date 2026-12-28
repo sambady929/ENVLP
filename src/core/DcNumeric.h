@@ -68,13 +68,23 @@ struct NumericDcResult {
     std::string error;                      // set when !ok
 };
 
+// BJT large-signal defaults for the numeric solve: the IS/BF a component
+// uses when it carries no explicit IS/BF of its own. The historical engine
+// defaults (1e-15 A, beta 100) apply when no pointer is given.
+struct BjtDefaults {
+    double is_n = 1e-15, bf_n = 100.0;
+    double is_p = 1e-15, bf_p = 100.0;
+};
+
 // Solve the large-signal DC operating point numerically with Newton iteration.
 // Every independent source uses its DC value; capacitors open, inductors short.
 // Each MOSFET uses the given level-1/-3 model with its per-device W/L. `vdd` is
 // the supply voltage for a VDD rail (a DC-analysis setting, not a symbol value).
+// `bjt` overrides the IS/BF defaults for components without explicit ones.
 // Throws nothing -- errors are reported in the result.
 NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
-                                 const MosModel& pmos_model, double vdd = 5.0);
+                                 const MosModel& pmos_model, double vdd = 5.0,
+                                 const BjtDefaults* bjt = nullptr);
 
 struct TransientOptions {
     double t_step = 1e-6;

@@ -36,19 +36,34 @@ struct MosModel {
     bool bsim_approx = false;
 };
 
-// Parse a SPICE model file: returns every .model card found (both NMOS and
-// PMOS). Lines beginning with '*' are comments; a '.model' card may span
+// A parsed SPICE BJT model card (.model NAME NPN/PNP ... IS= BF= ...). Only
+// the two parameters the large-signal exponential needs are kept; the rest
+// (capacitances, high-injection terms) belong to a fuller model class.
+struct BjtModel {
+    std::string name;
+    bool pnp = false;
+    double is = 1e-15;  // transport saturation current (A)
+    double bf = 100.0;  // ideal forward beta
+};
+
+// Parse a SPICE model file: returns every .model card found (NMOS, PMOS, NPN
+// and PNP). Lines beginning with '*' are comments; a '.model' card may span
 // continuation lines starting with '+'. Unknown parameters are ignored.
+// BJT cards additionally fill `bjts` when that pointer is given.
 std::vector<MosModel> parse_spice_models(const std::string& path,
-                                         std::string& err);
+                                         std::string& err,
+                                         std::vector<BjtModel>* bjts = nullptr);
 // Same parser, for a model library already held in memory (the browser fetches
 // models.lib; there is no filesystem in the wasm build).
 std::vector<MosModel> parse_spice_models_text(const std::string& text,
-                                              std::string& err);
+                                              std::string& err,
+                                              std::vector<BjtModel>* bjts = nullptr);
 
 // Pick the model named `name` from `models` (case-insensitive); returns nullptr
 // when absent.
 const MosModel* find_model(const std::vector<MosModel>& models,
                            const std::string& name);
+const BjtModel* find_bjt_model(const std::vector<BjtModel>& models,
+                               const std::string& name);
 
 } // namespace syms

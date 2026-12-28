@@ -1,4 +1,6 @@
-* GlobalFoundries gf180mcu 180 nm 3.3 V MOSFET models for ENVLP.
+* GlobalFoundries gf180mcu 180 nm 3.3 V models for ENVLP: the nmos_3p3/
+* pmos_3p3 MOSFET cards plus the vnpn/vpnp BJTs (the BJT defaults for the
+* technology selection).
 *
 * Source: google/globalfoundries-pdk-libs-gf180mcu_fd_pr (Apache-2.0),
 * models/ngspice/sm141064.ngspice, the nominal (.0) card of each device.
@@ -496,4 +498,57 @@
 +kvth0   = 0             
 +ku0     = 0             
 +kvsat   = 0             
+
+.model  gf180_npn  npn  level = 1
+**************************************************************
+*               GENERAL PARAMETERS 
+**************************************************************
++tref    = 25            
+**************************************************************
+*               CAPACITANCE PARAMETERS 
+**************************************************************
++cjc     = 2.972E-14       cje     = 2.733E-14      cjs     = 6.618E-14       
++mjc     = 0.31113        mje     = 0.32071          mjs     = 0.14716          vjc     = 0.63391          vje     = 0.70172        
++vjs     = 0.35175          xcjc    = 1        
+**************************************************************
+*               Noise PARAMETERS 
+**************************************************************
++af      = 1           kf      = 0     
+**************************************************************
+*               DC PARAMETERS 
+**************************************************************
++is      = 5.1456e-018     subs    = 1               rb      = 71.419          re      = 12.809        
++irb     = 0.00045303      rc      = 12.655          rbm     = 1               bf      = 10.05         
++nf      = 1.002           vaf     = 77.796          ikf     = 0.01158         ise     = 2.5923e-016   
++ne      = 1.4224          br      = 0.16573         nr      = 1               var     = 28.001        
++ikr     = 0.0038951       nkf     = 0.584           isc     = 1.2536e-016     nc      = 1.284
++iss=3.26E-16        
+**************************************************************
+*               TEMPERATURE PARAMETERS 
+**************************************************************
++xtb     = 0               xti     = 3               eg      = 1.17            tnf1    = 6e-005        
++tnr1    = 0.0001071       tne1    = 0.0005          tbf1    = 0.0050844       tbr1    = 0.00045       
++tikf1   = -0.005          tre1    = 0.001           tbf2    = 4.3586e-006
+
+.model gf180_pnp pnp
++level = 1                     tlevc = 1                     	tref = 25                     
++is = 3.403E-18          bf = 1.65               	nf = 1                        
++vaf = 208.8                   ikf = 1.025275E-3             	nkf = 0.4                     
++ise = 2.7E-16                 ne = 1.64                     	br = 8.372E-3                 
++nr = 1                        var = 27.37                   	ikr = 0.1                     
++isc = 1E-18                   nc = 2                        
++rb = 41                 irb = 0.1                     	rbm = 10                      
++re = 1                  rc = 10                       
++cje = 2.57E-14         vje = 0.43905                 	mje = 0.23266                 
++cjc = 2.15E-14         vjc = 0.43905                 	mjc = 0.22711                 
++cjs = 0                       vjs = 0.75                    	mjs = 0.5                     
++tf = 1E-10                    xtf = 1                       	vtf = 10                      
++itf = 0.1                     xcjc = 1                      	fc = 0.5                      
++tr = 0                        ptf = 0                       	cbcp = 0                      
++cbep = 0                      ccsp = 0                      
++xtb = 1E-4                    xti = 3                       	eg = 1.17                     
++tbf1 = 4.54E-3                tbf2 = -9E-7                  	tikf1 = -4.3E-3               
++cte = 1E-3                    ctc = 2.8626E-3               	tvje = 1.9314E-3              
++tvjc = 2.4779E-3              
++kf = 0                        af = 1     
 

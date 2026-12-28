@@ -1,7 +1,9 @@
 #pragma once
+#include "core/DcNumeric.h"
 #include "core/Engine.h"
 #include "core/Netlist.h"
 #include "core/Solver.h"
+#include "core/SpiceModel.h"
 
 #include <ginac/ginac.h>
 
@@ -79,6 +81,24 @@ struct AnalysisSpec {
     double t_step = 1e-6;
     double t_stop = 1e-3;
     double t_start = 0.0;
+
+    // "Bias devices from the DC operating point": seed the small-signal
+    // gm/ro (and Cgs when the selected model carries the oxide data) from a
+    // numeric DC solve, respecting each component's parameter switches. Off
+    // by default; the square-law gm seeding keeps its older automatic
+    // behaviour regardless of this flag.
+    bool bias_from_dc = false;
+
+    // BJT large-signal defaults for components that carry no explicit
+    // IS/BF -- set from the selected bundled technology (the engine's
+    // historical defaults are 1e-15 A / 100).
+    BjtDefaults bjt;
+
+    // The bundled model cards behind the technology selection, when the
+    // caller selected one: bias_from_dc reads tox/cgso from these to build
+    // the DC-derived Cgs.
+    MosModel lib_nmos, lib_pmos;
+    bool has_lib_models = false;
 };
 
 struct CardResult {

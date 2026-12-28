@@ -1424,7 +1424,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
             pm.pmos = true;
             pm.vto = s.tech.vthp;
             pm.kp = s.tech.upcox;
-            NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd);
+            NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd, &s.bjt);
             if (nr.ok) {
                 cr.report += "\nNumerical operating point:\n";
                 for (const auto& nv : nr.node_v) {
@@ -1498,7 +1498,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         pm.pmos = true;
         pm.vto = s.tech.vthp;
         pm.kp = s.tech.upcox;
-        NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd);
+        NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd, &s.bjt);
         if (!nr.ok) {
             cr.summary = "DC solve failed: " + nr.error;
             cr.report = cr.summary + "\n";
@@ -1578,7 +1578,7 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         pm.pmos = true;
         pm.vto = s.tech.vthp;
         pm.kp = s.tech.upcox;
-        NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd);
+        NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd, &s.bjt);
         if (nr.ok) {
             have_region = true;
             have_region_nr = true;
@@ -5236,43 +5236,119 @@ CardResult analyze_transient(const Circuit& c, const AnalysisSpec& s) {
 // dispatch
 // ---------------------------------------------------------------------------
 
-// In square-law mode the large-signal bias determines gm. The small-signal
-// model otherwise uses the component's gm estimate, which is a different
-// number (and for a freshly placed device is just the 1 mS default). For a
-// device whose gm was not explicitly set, seed the small-signal model from the
-// numeric DC operating point. Explicit gm values are left alone: they are a
-// deliberate small-signal override.
+// The large-signal bias determines the small-signal parameters. In
+// square-law mode gm seeding always runs (the small-signal model otherwise
+// uses the component's gm estimate, which for a freshly placed device is
+// just the 1 mS default). With the "bias from DC operating point" option
+// (spec.bias_from_dc) the same solve also seeds ro, the DC-derived Cgs and
+// the BJT gm -- in every mode, and respecting each component's parameter
+// switches: a parasitic the component carries switched off stays ideal.
+// Explicit values are always left alone: they are deliberate overrides.
 Circuit apply_dc_bias_to_small_signal(const Circuit& cin,
                                       const AnalysisSpec& spec,
                                       std::string& note) {
     note.clear();
     Circuit c = cin;
-    if (spec.tech.dc_mode != DcMode::SquareLaw) return c;
+    const bool square = spec.tech.dc_mode == DcMode::SquareLaw;
+    if (!square && !spec.bias_from_dc) return c;
 
     MosModel nm, pm;
-    nm.level = 1;
-    nm.vto = spec.tech.vthn;
-    nm.kp = spec.tech.uncox;
-    pm.level = 1;
-    pm.pmos = true;
-    pm.vto = spec.tech.vthp;
-    pm.kp = spec.tech.upcox;
-    NumericDcResult nr = solve_dc_numeric(cin, nm, pm, spec.tech.vdd);
+    if (spec.has_lib_models) {
+        // The selected technology's own cards: they carry lambda/theta/eta
+        // on top of the vto/kp the tech params mirror, so the solve (and the
+        // ro it yields) is the process's, not the generic default's.
+        nm = spec.lib_nmos;
+        pm = spec.lib_pmos;
+    } else {
+        nm.level = 1;
+        nm.vto = spec.tech.vthn;
+        nm.kp = spec.tech.uncox;
+        pm.level = 1;
+        pm.pmos = true;
+        pm.vto = spec.tech.vthp;
+        pm.kp = spec.tech.upcox;
+    }
+    NumericDcResult nr = solve_dc_numeric(cin, nm, pm, spec.tech.vdd, &spec.bjt);
     if (!nr.ok) return c;
 
     for (const auto& op : nr.mos) {
         for (auto& cc : c.comps) {
             if (cc.ref != op.ref) continue;
             if (cc.kind != Kind::NMOS && cc.kind != Kind::PMOS) continue;
-            if (cc.param_text.find("gm") != cc.param_text.end()) continue;
-            if (!cc.param_enabled("gm")) continue;
-            const double gm = std::fabs(op.gm);
-            if (!(gm > 0.0) || !std::isfinite(gm)) continue;
-            cc.param_text["gm"] = eng::format_eng(gm, 6);
-            cc.param_on["gm"] = true;
-            note += "  gm(" + cc.ref + ") = " + eng::format_si(gm, 6) +
-                    " S (from DC)\n";
+            const bool explicit_gm =
+                cc.param_text.find("gm") != cc.param_text.end();
+            if (!explicit_gm && cc.param_enabled("gm")) {
+                const double gm = std::fabs(op.gm);
+                if (gm > 0.0 && std::isfinite(gm)) {
+                    cc.param_text["gm"] = eng::format_eng(gm, 6);
+                    cc.param_on["gm"] = true;
+                    note += "  gm(" + cc.ref + ") = " + eng::format_si(gm, 6) +
+                            " S (from DC)\n";
+                }
+            }
+            if (spec.bias_from_dc) {
+                // ro = 1/gds from the operating point.
+                const bool explicit_ro =
+                    cc.param_text.find("ro") != cc.param_text.end();
+                if (!explicit_ro && cc.param_enabled("ro") && op.gds > 1e-12) {
+                    const double ro = 1.0 / op.gds;
+                    if (std::isfinite(ro)) {
+                        cc.param_text["ro"] = eng::format_eng(ro, 6);
+                        cc.param_on["ro"] = true;
+                        note += "  ro(" + cc.ref + ") = " +
+                                eng::format_si(ro, 6) + " ohm (from DC)\n";
+                    }
+                }
+                // Cgs: channel charge from the selected model's oxide
+                // (2/3 WL*Cox in saturation, WL*Cox in triode) plus its gate
+                // overlap. Without tox/cgso there is nothing physical to
+                // build from (uCox alone cannot separate Cox from mobility),
+                // so the capacitance is left to the component.
+                const bool explicit_cgs =
+                    cc.param_text.find("Cgs") != cc.param_text.end();
+                if (!explicit_cgs && cc.param_enabled("Cgs") &&
+                    spec.has_lib_models) {
+                    const MosModel& mm =
+                        (cc.kind == Kind::PMOS) ? spec.lib_pmos : spec.lib_nmos;
+                    double cgs = 0.0;
+                    if (mm.tox > 0.0) {
+                        const double cox = 3.9 * 8.854e-12 / mm.tox;
+                        const double w = cc.param_estimate("W");
+                        const double l = cc.param_estimate("L");
+                        const double k = op.region == MosRegion::Saturation
+                                             ? 2.0 / 3.0
+                                             : 1.0;
+                        cgs = k * w * l * cox;
+                    }
+                    if (mm.cgso > 0.0) cgs += mm.cgso * cc.param_estimate("W");
+                    if (cgs > 0.0 && std::isfinite(cgs)) {
+                        cc.param_text["Cgs"] = eng::format_eng(cgs, 6);
+                        cc.param_on["Cgs"] = true;
+                        note += "  Cgs(" + cc.ref + ") = " +
+                                eng::format_si(cgs, 6) + " F (from DC)\n";
+                    }
+                }
+            }
             break;
+        }
+    }
+    if (spec.bias_from_dc) {
+        // BJT gm = Ic/VT from the same operating point.
+        constexpr double kVT = 0.025852;
+        for (const auto& op : nr.bjt) {
+            for (auto& cc : c.comps) {
+                if (cc.ref != op.ref) continue;
+                if (cc.kind != Kind::NPN && cc.kind != Kind::PNP) continue;
+                if (cc.param_text.find("gm") != cc.param_text.end()) continue;
+                if (!cc.param_enabled("gm")) continue;
+                const double gm = std::fabs(op.ic) / kVT;
+                if (!(gm > 0.0) || !std::isfinite(gm)) continue;
+                cc.param_text["gm"] = eng::format_eng(gm, 6);
+                cc.param_on["gm"] = true;
+                note += "  gm(" + cc.ref + ") = " + eng::format_si(gm, 6) +
+                        " S (from DC)\n";
+                break;
+            }
         }
     }
     return c;

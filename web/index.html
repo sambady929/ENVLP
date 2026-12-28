@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ENVLP — symbolic circuit analyser</title>
-<link rel="stylesheet" href="style.css?v=184">
+<link rel="stylesheet" href="style.css?v=185">
 <script>
   // Must be set *before* the MathJax bundle loads: the bundle augments this
   // object at startup, and assigning it afterwards replaces MathJax's own.
@@ -194,7 +194,11 @@
         <input type="checkbox" id="prune" checked> ignore negligible terms
       </label>
       <label class="check" data-kinds="TransferFunction AC DC PSRR LoopGain ShortCircuitCurrent InputImpedance OutputImpedance Noise Differential">
-        <input type="checkbox" id="approx_factor" checked> approx roots
+        <input type="checkbox" id="approx_factor"> approx roots
+      </label>
+      <label class="check" data-kinds="TransferFunction AC PSRR LoopGain ShortCircuitCurrent InputImpedance OutputImpedance Noise Differential"
+             title="Seed gm, ro and Cgs from the numeric DC operating point; each component's parameter switches still decide what is included">
+        <input type="checkbox" id="bias_dc"> bias devices from DC operating point
       </label>
     </div>
 
@@ -254,14 +258,11 @@
           <input type="checkbox" id="assume_sat"> assume all in saturation</label>
 
         <label class="check">
-          <input type="checkbox" id="use_lib"> use a bundled model library</label>
-        <label for="nmos_model">NMOS model</label>
-        <select id="nmos_model" title="Model card from the bundled libraries">
-          <option value="nmos_1p8">nmos_1p8 (generic 1.8 V)</option>
-        </select>
-        <label for="pmos_model">PMOS model</label>
-        <select id="pmos_model" title="Model card from the bundled libraries">
-          <option value="pmos_1p8">pmos_1p8 (generic 1.8 V)</option>
+          <input type="checkbox" id="use_lib"> use a bundled technology model</label>
+        <label for="tech_node">Technology node</label>
+        <select id="tech_node"
+                title="Bundled model library: one node for the whole circuit, MOSFETs and BJTs alike">
+          <option value="">(generic 1.8 V defaults)</option>
         </select>
 
         <label class="check" data-mode="gmoverid">
@@ -514,9 +515,9 @@
   </div>
 </dialog>
 
-<script src="envlp.js?v=184"></script>
-<script src="editor.js?v=184"></script>
-<script src="app.js?v=184"></script>
+<script src="envlp.js?v=185"></script>
+<script src="editor.js?v=185"></script>
+<script src="app.js?v=185"></script>
 </body>
 </html>
 

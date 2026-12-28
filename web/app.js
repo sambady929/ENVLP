@@ -7,7 +7,7 @@
 /* The build id: bump it whenever the front-end or the engine changes, so a
  * browser never mixes an old envlp.js with a new envlp.wasm (or keeps a
  * stale copy of either). */
-const BUILD = '184';
+const BUILD = '185';
 
 const $ = (id) => document.getElementById(id);
 // Bundled model libraries: the generic 1.8 V pair, the legacy educational
@@ -23,39 +23,46 @@ const MODEL_LIBS = [
   'examples/models_gf180mcu.lib',
   'examples/models_asap7.lib',
 ];
-function populateModelSelects(text) {
-  const fill = (id, type, fallback) => {
-    const sel = $(id);
-    if (!sel) return;
-    const keep = sel.value;
-    sel.innerHTML = '';
-    const re = /\.model\s+(\S+)\s+(nmos|pmos)/gi;
-    let m;
-    const seen = new Set();
-    while ((m = re.exec(text))) {
-      if (m[2].toLowerCase() !== type || seen.has(m[1])) continue;
-      seen.add(m[1]);
-      const o = document.createElement('option');
-      o.value = m[1];
-      o.textContent = m[1];
-      sel.appendChild(o);
-    }
-    if (!seen.size) {
-      const o = document.createElement('option');
-      o.value = fallback;
-      o.textContent = fallback + ' (built-in default)';
-      sel.appendChild(o);
-    }
-    if (seen.has(keep)) sel.value = keep;
+// Bundled technology nodes. One selection covers the whole circuit -- the
+// NMOS/PMOS pair, plus the BJT defaults for processes that ship them (a
+// design does not mix technology nodes, and neither does this dropdown).
+// Entries whose model cards are not present in the fetched libraries stay
+// out of the dropdown.
+const TECH_NODES = [
+  { id: '1um', label: '1um (level 3, 5 V)', n: 'nmos_1u', p: 'pmos_1u' },
+  { id: '50nm', label: '50nm (BSIM4, 1 V)', n: 'nmos_50n', p: 'pmos_50n' },
+  { id: 'sky130', label: 'SKY130 1.8V', n: 'sky130_nfet_01v8', p: 'sky130_pfet_01v8',
+    bn: 'sky130_npn_05v5', bp: 'sky130_pnp_05v5' },
+  { id: 'gf180', label: 'GF180 3.3V', n: 'gf180_nmos_3v3', p: 'gf180_pmos_3v3',
+    bn: 'gf180_npn', bp: 'gf180_pnp' },
+  { id: 'asap7', label: 'ASAP7 RVT (7nm)', n: 'asap7_nmos_rvt', p: 'asap7_pmos_rvt' },
+];
+function populateTechSelect(text) {
+  const sel = $('tech_node');
+  if (!sel) return;
+  const keep = sel.value;
+  const names = new Set();
+  const re = /\.model\s+(\S+)\s+(nmos|pmos|npn|pnp)/gi;
+  let m;
+  while ((m = re.exec(text))) names.add(m[1].toLowerCase());
+  sel.innerHTML = '';
+  const add = (value, label) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    sel.appendChild(o);
   };
-  fill('nmos_model', 'nmos', 'nmos_1p8');
-  fill('pmos_model', 'pmos', 'pmos_1p8');
+  add('', '(generic 1.8 V defaults)');
+  for (const t of TECH_NODES)
+    if (names.has(t.n.toLowerCase()) && names.has(t.p.toLowerCase()))
+      add(t.id, t.label);
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
 }
 Promise.all(MODEL_LIBS.map((u) =>
     fetch(u).then((r) => (r.ok ? r.text() : '')).catch(() => '')))
   .then((parts) => {
     MODEL_LIB_TEXT = parts.filter(Boolean).join('\n');
-    populateModelSelects(MODEL_LIB_TEXT);
+    populateTechSelect(MODEL_LIB_TEXT);
   });
 
 function setStatus(msg, err) {
@@ -75,6 +82,10 @@ function options() {
     const p = $('out_p').value.trim(), n = $('out_n').value.trim();
     if (p || n) output = 'V(' + p + ')' + (n ? '-V(' + n + ')' : '');
   }
+  // The technology selection resolves to concrete model names; with nothing
+  // selected (or the libraries not loaded) the backend's generic defaults
+  // apply.
+  const tech = TECH_NODES.find((t) => t.id === ($('tech_node') || {}).value) || {};
   return {
     kind: kind,
     input: $('input').value.trim(),
@@ -99,8 +110,11 @@ function options() {
     assume_saturation: $('assume_sat').checked,
     use_lib: $('use_lib').checked,
     lib_text: $('use_lib').checked ? MODEL_LIB_TEXT : '',
-    nmos_model: $('nmos_model') ? $('nmos_model').value : 'nmos_1p8',
-    pmos_model: $('pmos_model') ? $('pmos_model').value : 'pmos_1p8',
+    nmos_model: tech.n || 'nmos_1p8',
+    pmos_model: tech.p || 'pmos_1p8',
+    bjt_n_model: tech.bn || '',
+    bjt_p_model: tech.bp || '',
+    bias_from_dc: $('bias_dc') ? $('bias_dc').checked : false,
     // The low-entropy thresholds
     comp_ratio: parseFloat($('comp_ratio').value) || 10,
     pz_ratio: parseFloat($('pz_ratio').value) || 1000,

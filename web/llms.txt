@@ -86,9 +86,10 @@ Every op is `{op: "...", ...fields}`. Geometry is in canvas units (y down).
 | `vdd`, `vthn`, `vthp`, `uncox`, `upcox` | technology |
 | `dc_mode` | 1 = gm/Id (default), 2 = square law |
 | `assume_saturation`, `include_clm` | DC model switches |
-| `use_lib`, `lib_text`, `nmos_model`, `pmos_model` | bundled SPICE model library (the page sends the fetched `.lib` text) |
+| `use_lib`, `lib_text`, `nmos_model`, `pmos_model`, `bjt_n_model`, `bjt_p_model` | bundled SPICE model library (the page sends the fetched `.lib` text); the UI picks one technology node for the whole circuit, MOSFETs and BJTs alike |
+| `bias_from_dc` | seed gm/ro/Cgs (and BJT gm) from the numeric DC operating point, respecting each component's parameter switches (default false) |
 | `prune` | ignore negligible terms (default true) |
-| `approx_factor` | numeric root factoring when exact factoring fails (default true) |
+| `approx_factor` | numeric root factoring when exact factoring fails (default false) |
 | `comp_ratio`, `pz_ratio` | low-entropy pruning thresholds |
 | `pole_ref` | `dominant` (default) or `ugbw` — what the pruning threshold is judged against |
 | `global_ref` | judge terms against a global reference |
@@ -284,6 +285,7 @@ a browser driver (Playwright/Puppeteer `page.evaluate`, or the in-app browser
 - The numeric transient is backward Euler; closed-form equations accompany
   1st/2nd-order responses. Dependent sources (VCVS/CCVS/amps/controlled
   sources) are stamped in both the numeric and symbolic engines.
-- `prune`/`approx_factor` default on: negligible terms are dropped and
-  non-exactly-factorable polynomials are factored numerically onto physical
-  time constants. Turn them off for the raw exact form.
+- `prune` defaults on (negligible terms are dropped); `approx_factor`
+  defaults off -- turn it on to factor non-exactly-factorable polynomials
+  numerically onto physical time constants, or off with `prune` for the raw
+  exact form.

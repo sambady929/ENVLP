@@ -177,8 +177,11 @@ BjtEval eval_bjt(double vbe, double vce, double isat, double beta, double go) {
 }
 
 NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
-                                 const MosModel& pmos_model, double vdd) {
+                                 const MosModel& pmos_model, double vdd,
+                                 const BjtDefaults* bjt) {
     NumericDcResult out;
+    static const BjtDefaults kDefaultBjt;
+    if (!bjt) bjt = &kDefaultBjt;
 
     // --- node index (ground excluded) ---
     std::vector<std::string> nodes;
@@ -330,9 +333,15 @@ NumericDcResult solve_dc_numeric(const Circuit& c, const MosModel& nmos_model,
         b.C = N(cc.nodes[0]);
         b.B = N(cc.nodes[1]);
         b.E = N(cc.nodes[2]);
-        b.is = cc.param_estimate("IS");
-        b.beta = cc.param_estimate("BF");
+        // Component-explicit IS/BF win; otherwise the technology defaults
+        // (a bundled model card) apply, then the historical engine defaults.
         b.pnp = (cc.kind == Kind::PNP);
+        b.is = cc.param_text.count("IS") > 0
+                   ? cc.param_estimate("IS")
+                   : (b.pnp ? bjt->is_p : bjt->is_n);
+        b.beta = cc.param_text.count("BF") > 0
+                     ? std::fabs(cc.param_estimate("BF"))
+                     : std::fabs(b.pnp ? bjt->bf_p : bjt->bf_n);
         if (cc.param_enabled("ro")) {
             const double ro = cc.param_estimate("ro");
             if (ro > 0.0) b.go = 1.0 / ro;

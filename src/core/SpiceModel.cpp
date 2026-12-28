@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include <regex>
 #include <sstream>
 
 namespace syms {
@@ -34,10 +35,33 @@ bool spice_number(const std::string& tok, double& out) {
     return eng::parse_value(t, out);
 }
 
+// PDK model cards often quote an expression instead of a number, e.g.
+// is = '4.5584e-018*dkisnpn1x1 + ...mismatch...'. The nominal value is the
+// leading number; everything after is corner/mismatch scaling we ignore.
+double spice_leading_number(const std::string& tok) {
+    std::string t = trim(tok);
+    if (!t.empty() && (t.front() == '\'' || t.front() == '"')) {
+        const char q = t.front();
+        const size_t end = t.find(q, 1);
+        t = end == std::string::npos ? t.substr(1) : t.substr(1, end - 1);
+    }
+    size_t i = 0;
+    if (i < t.size() && (t[i] == '+' || t[i] == '-')) ++i;
+    const size_t start = i;
+    while (i < t.size() && (std::isdigit((unsigned char)t[i]) || t[i] == '.' ||
+                            t[i] == 'e' || t[i] == 'E' ||
+                            ((t[i] == '+' || t[i] == '-') && i > start &&
+                             (t[i - 1] == 'e' || t[i - 1] == 'E'))))
+        ++i;
+    double v = 0.0;
+    return eng::parse_value(t.substr(0, i), v) ? v : 0.0;
+}
+
 } // namespace
 
 std::vector<MosModel> parse_spice_models_text(const std::string& text,
-                                              std::string& err) {
+                                              std::string& err,
+                                              std::vector<BjtModel>* bjts) {
     err.clear();
     std::vector<MosModel> out;
     std::istringstream f(text);
@@ -54,7 +78,13 @@ std::vector<MosModel> parse_spice_models_text(const std::string& text,
         }
         cards.push_back(t);
     }
-    for (const auto& card : cards) {
+    for (const auto& card0 : cards) {
+        // "key = value" (spaced) is how PDK cards are written; the tokenizer
+        // below only understands the attached form, so close the spaces
+        // around '=' first. Without this, "is = 1e-15" parses the '=' as the
+        // value and every real card's parameters land on their defaults.
+        std::string card =
+            std::regex_replace(card0, std::regex("\\s+=\\s*"), "=");
         std::istringstream ss(card);
         std::string kw;
         ss >> kw;
@@ -64,9 +94,14 @@ std::vector<MosModel> parse_spice_models_text(const std::string& text,
         std::string type;
         ss >> type;
         std::string tl = lower(type);
-        if (tl == "pmos") m.pmos = true;
+        const bool is_bjt = (tl == "npn" || tl == "pnp");
+        BjtModel bm;
+        if (is_bjt) {
+            bm.name = m.name;
+            bm.pnp = (tl == "pnp");
+        } else if (tl == "pmos") m.pmos = true;
         else if (tl == "nmos") m.pmos = false;
-        else continue; // not a MOSFET model
+        else continue; // not a MOSFET/BJT model
         // key=value pairs (possibly key = value with spaces)
         std::string key;
         bool vto_set = false, kp_set = false, gamma_set = false, eta_set = false;
@@ -116,6 +151,23 @@ std::vector<MosModel> parse_spice_models_text(const std::string& text,
             }
             else if (k == "eta0") { if (num) { b_eta0 = v; has_eta0 = true; } }
             else if (k == "k1") { if (num) { b_k1 = v; has_k1 = true; } }
+            // BJT cards: IS and BF. A quoted expression (PDK mismatch or
+            // corner scaling) contributes its leading nominal number.
+            else if (is_bjt && k == "is") {
+                const double iv = spice_number(val, v) ? v : spice_leading_number(val);
+                if (iv > 0.0) bm.is = iv;
+            }
+            else if (is_bjt && k == "bf") {
+                const double bv = spice_number(val, v) ? v : spice_leading_number(val);
+                if (bv != 0.0) bm.bf = bv;
+            }
+        }
+        if (is_bjt) {
+            // A PNP card may store BF with the sign of the currents; the
+            // large-signal model works in magnitudes.
+            if (bm.pnp) bm.bf = std::fabs(bm.bf);
+            if (bjts) bjts->push_back(bm);
+            continue;
         }
         // Fold the BSIM readings in, without ever overriding an explicit
         // level-1/3 parameter the card also carried.
@@ -129,12 +181,14 @@ std::vector<MosModel> parse_spice_models_text(const std::string& text,
         if (has_vth0 || has_u0 || has_eta0 || has_k1) m.bsim_approx = true;
         out.push_back(m);
     }
-    if (out.empty()) err = "no .model NMOS/PMOS cards found in model library";
+    if (out.empty() && (bjts == nullptr || bjts->empty()))
+        err = "no .model NMOS/PMOS/NPN/PNP cards found in model library";
     return out;
 }
 
 std::vector<MosModel> parse_spice_models(const std::string& path,
-                                         std::string& err) {
+                                         std::string& err,
+                                         std::vector<BjtModel>* bjts) {
     std::ifstream f(path);
     if (!f) {
         err = "cannot open model file: " + path;
@@ -142,11 +196,19 @@ std::vector<MosModel> parse_spice_models(const std::string& path,
     }
     std::ostringstream text;
     text << f.rdbuf();
-    return parse_spice_models_text(text.str(), err);
+    return parse_spice_models_text(text.str(), err, bjts);
 }
 
 const MosModel* find_model(const std::vector<MosModel>& models,
                            const std::string& name) {
+    std::string want = lower(name);
+    for (const auto& m : models)
+        if (lower(m.name) == want) return &m;
+    return nullptr;
+}
+
+const BjtModel* find_bjt_model(const std::vector<BjtModel>& models,
+                               const std::string& name) {
     std::string want = lower(name);
     for (const auto& m : models)
         if (lower(m.name) == want) return &m;
