@@ -1566,10 +1566,18 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
     std::map<std::string, bool> region_sat; // ref -> saturated?
     std::map<std::string, MosRegion> region_of; // ref -> explicit region
     NumericDcResult region_nr;                  // numeric bias/region check
-    bool have_region = false;
-    bool have_region_nr = false;
+    bool have_region = false;      // triode/saturation marking available
+    bool have_region_nr = false;   // the "Numeric region check" section prints
     std::string region_note;
-    if (!s.tech.assume_saturation) {
+    // The pre-solve answers two different questions, and only one of them is
+    // a preference: the triode-or-saturation marking obeys the "assume all in
+    // saturation" switch, but a device BELOW THRESHOLD makes every
+    // strong-inversion relation invalid outright -- squaring a negative
+    // overdrive would report a positive square-law current where the real
+    // one is nanoamps. That validity guard runs unconditionally, so a
+    // subthreshold device is reported from the numeric weak-inversion point
+    // whichever way the switch is set.
+    {
         MosModel nm, pm;
         nm.level = 1;
         nm.vto = s.tech.vthn;
@@ -1580,14 +1588,14 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
         pm.kp = s.tech.upcox;
         NumericDcResult nr = solve_dc_numeric(c, nm, pm, s.tech.vdd, &s.bjt);
         if (nr.ok) {
-            have_region = true;
-            have_region_nr = true;
             region_nr = nr;
+            have_region = !s.tech.assume_saturation;
+            have_region_nr = !s.tech.assume_saturation;
             for (const auto& op : nr.mos) {
-                region_sat[op.ref] = op.saturated;
                 region_of[op.ref] = op.region;
+                if (!s.tech.assume_saturation) region_sat[op.ref] = op.saturated;
             }
-        } else {
+        } else if (!s.tech.assume_saturation) {
             // Say so rather than silently treating every device as saturated:
             // with the checkbox off the user is asking for the region check,
             // and a silent fallback makes the option look inert.
@@ -1636,17 +1644,17 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                           "judged from the symbolic operating point.\n";
     }
     // A subthreshold device makes the strong-inversion symbolic expressions
-    // meaningless for it; say so once, near the top of the report.
-    if (have_region) {
-        for (const auto& kv : region_of)
-            if (kv.second == MosRegion::Subthreshold) {
-                region_note +=
-                    "subthreshold device(s): symbolic node expressions assume "
-                    "strong inversion; those devices are reported from the "
-                    "numeric operating point below.\n";
-                break;
-            }
-    }
+    // meaningless for it; say so once, near the top of the report. Scanned
+    // unconditionally: the validity guard runs even with "assume all in
+    // saturation" set.
+    for (const auto& kv : region_of)
+        if (kv.second == MosRegion::Subthreshold) {
+            region_note +=
+                "subthreshold device(s): symbolic node expressions assume "
+                "strong inversion; those devices are reported from the "
+                "numeric operating point below.\n";
+            break;
+        }
 
     // Mode 2 with a region check: a device the check found in triode keeps its
     // KCL branch current -- the current through a cascode/mirror leg is the
@@ -1873,12 +1881,21 @@ CardResult analyze_dc(const Circuit& c, const AnalysisSpec& s) {
                     have_dev_region = true;
                 }
             }
-            if (have_region) {
+            if (have_region || !region_of.empty()) {
                 auto it = region_of.find(ref);
                 if (it != region_of.end()) {
-                    region = it->second;
-                    in_triode = region == MosRegion::Triode;
-                    have_dev_region = true;
+                    if (it->second == MosRegion::Subthreshold) {
+                        // Validity guard: below threshold the strong-inversion
+                        // relation is invalid whatever the assume-sat switch
+                        // says; the device line and its current come from the
+                        // numeric weak-inversion point instead.
+                        region = MosRegion::Subthreshold;
+                        have_dev_region = true;
+                    } else if (have_region) {
+                        region = it->second;
+                        in_triode = region == MosRegion::Triode;
+                        have_dev_region = true;
+                    }
                 }
             }
             const char* region_mark = !have_dev_region
