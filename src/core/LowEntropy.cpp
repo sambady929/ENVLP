@@ -1379,10 +1379,16 @@ std::string poly_in_s_latex(const ex& e, const ex& s) {
     bool first = true;
     for (const STerm& t : terms) {
         if (t.coeff.is_zero()) continue;
-        std::string cs = to_latex_cdot(t.coeff);
+        // The SAME per-coefficient factoring the text printer applies
+        // (pretty_in_s runs factor_sum here; factor_common_impl below is
+        // its mirror): Cds*R1 + R1*C1 becomes R1*(Cds + C1), so the Math
+        // tab and the Report tab show the one factored time constant
+        // instead of disagreeing about it.
+        ex c = factor_common_impl(t.coeff);
+        std::string cs = to_latex_cdot(c);
         // A coefficient that is itself a sum has to be parenthesised, or the
         // power of s would bind to its last term only.
-        if (is_a<GiNaC::add>(t.coeff) || is_a<GiNaC::add>(t.coeff.expand()))
+        if (is_a<GiNaC::add>(c) || is_a<GiNaC::add>(c.expand()))
             cs = "\\left(" + cs + "\\right)";
         bool neg = !cs.empty() && cs[0] == '-';
         if (neg) cs.erase(0, 1);
